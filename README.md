@@ -7,7 +7,7 @@ A standalone touchscreen smart home controller for the **M5Stack Core2**. It con
 - Local control over the Tuya LAN protocol (3.1, 3.3, 3.4). Commands confirm in ~30–70 ms and keep working with the internet down.
 - Setup happens on the device: join Wi-Fi on the screen, then import your devices from the Smart Life app by scanning a QR code.
 - Live state: changes made in Smart Life or at the device show up on the screen.
-- Light controls (power, brightness, white temperature, colour), fan controls (power, speed), scenes ("All off", "Lights on").
+- Light controls (power, brightness, white temperature, colour), fan controls (power, speed, oscillation, mode), scenes ("All off", "Lights on").
 - Device IP addresses are picked up from the devices' own broadcasts, so DHCP changes don't break anything.
 
 ## Hardware
@@ -75,10 +75,10 @@ The key is read from a hidden prompt and never printed.
 | Profile | Devices | Controls | Verified |
 |---|---|---|---|
 | `feit-rgbw-v1` | Feit Electric BPA800/RGBW/AG/2 and other Tuya bulbs using DPS 1–5 | Power, brightness, temperature, colour | Power on hardware; brightness/colour ranges still to confirm |
-| `tuya-fan-generic` | OmniBreeze tower fan (preset for product key `c85duuajuaqjvjaj`) | Power, speed 1–4 | Yes |
+| `tuya-fan-generic` | OmniBreeze tower fan (preset for product key `c85duuajuaqjvjaj`) | Power, speed 1–4, oscillation, mode (Normal/Natural/Sleep/Auto) | Yes |
 | `tuya-switch-generic` | Plugs and switches with power on DP 1 | Power | Not yet |
 
-Not supported yet: protocol 3.5, newer bulbs that use DPS 20–24, and Zigbee/Bluetooth devices behind a Tuya hub. Fan oscillation, mode and timer are reported by the OmniBreeze but not mapped.
+Not supported yet: protocol 3.5, newer bulbs that use DPS 20–24, and Zigbee/Bluetooth devices behind a Tuya hub. The OmniBreeze timer and display light are reported but not mapped.
 
 To map a new device, watch its datapoints while you change it in Smart Life (`homedeck.py monitor`), then add a preset in `src/profiles/Profiles.cpp` (`productPreset`). Only map datapoints you've seen change.
 

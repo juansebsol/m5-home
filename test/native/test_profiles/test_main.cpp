@@ -219,7 +219,7 @@ void test_omnibreeze_preset() {
     const uint32_t caps = fan->capabilities(p);
     TEST_ASSERT_TRUE(caps & cap::Power);
     TEST_ASSERT_TRUE(caps & cap::FanSpeed);
-    TEST_ASSERT_FALSE(caps & cap::Oscillation);  // not verified, not exposed
+    TEST_ASSERT_TRUE(caps & cap::Oscillation);
     // Recorded status from the real fan.
     Dps d;
     d.set(1, DpValue::boolean(true));
@@ -232,7 +232,25 @@ void test_omnibreeze_preset() {
     fan->applyDps(d, p, st);
     TEST_ASSERT_TRUE(st.power);
     TEST_ASSERT_EQUAL_UINT8(2, st.fanSpeed);
+    TEST_ASSERT_TRUE(st.oscillation);
+    TEST_ASSERT_TRUE(caps & cap::FanMode);
+    TEST_ASSERT_EQUAL_UINT8(0, st.fanMode);  // DP2 "0" = Normal
+    TEST_ASSERT_EQUAL_STRING("Normal", p.modes.labels[0]);
+    Dps sleepDps;
+    sleepDps.set(2, DpValue::string("2"));
+    fan->applyDps(sleepDps, p, st);
+    TEST_ASSERT_EQUAL_STRING("Sleep", p.modes.labels[st.fanMode]);
     Dps out;
+    TEST_ASSERT_TRUE(fan->buildDps(command(CommandType::SetOscillation, 0), p, st, out));
+    TEST_ASSERT_FALSE(out.get(5)->b);
+    TEST_ASSERT_EQUAL_UINT32(1, out.size());
+    out.clear();
+    TEST_ASSERT_TRUE(fan->buildDps(command(CommandType::SetFanMode, 3), p, st, out));
+    TEST_ASSERT_EQUAL_STRING("3", out.get(2)->s.c_str());  // Auto
+    TEST_ASSERT_EQUAL_UINT32(1, out.size());
+    out.clear();
+    TEST_ASSERT_FALSE(fan->buildDps(command(CommandType::SetFanMode, 4), p, st, out));
+    out.clear();
     TEST_ASSERT_TRUE(fan->buildDps(command(CommandType::SetFanSpeed, 4), p, st, out));
     TEST_ASSERT_EQUAL_INT32(4, out.get(3)->i);
     TEST_ASSERT_EQUAL_UINT32(1, out.size());  // writes only the verified DP

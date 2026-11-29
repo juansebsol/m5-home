@@ -210,6 +210,7 @@ void show(PageId id, int arg) {
     gPageArg = arg;
     gPage = createPage(id, arg);
     layoutForPage();
+    lv_obj_update_layout(gContent);  // pages size themselves from gContent's height
     gPage->build(gContent);
 }
 

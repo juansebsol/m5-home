@@ -398,19 +398,19 @@ public:
         lv_obj_set_size(body, kScreenW, lv_obj_get_height(root) - 46);
         lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_row(body, 8, 0);
-        lv_obj_set_style_pad_bottom(body, 10, 0);
+        lv_obj_set_style_pad_row(body, 6, 0);
+        lv_obj_set_style_pad_bottom(body, 0, 0);
         makeScrollable(body);
 
         // Hero: fan glyph and current speed.
         lv_obj_t* hero = box(body);
-        lv_obj_set_size(hero, 288, 56);
-        heroCircle_ = iconCircle(hero, 52, HD_ICON_FAN, &hd_icons_32);
+        lv_obj_set_size(hero, 288, 44);
+        heroCircle_ = iconCircle(hero, 40, HD_ICON_FAN, &hd_icons_24);
         lv_obj_align(heroCircle_, LV_ALIGN_LEFT_MID, 0, 0);
         heroTitle_ = label(hero, "", fCaption(), kText2);
-        lv_obj_align(heroTitle_, LV_ALIGN_TOP_LEFT, 66, 6);
+        lv_obj_align(heroTitle_, LV_ALIGN_TOP_LEFT, 52, 1);
         heroValue_ = label(hero, "", fHeading(), kText);
-        lv_obj_align(heroValue_, LV_ALIGN_TOP_LEFT, 66, 24);
+        lv_obj_align(heroValue_, LV_ALIGN_TOP_LEFT, 52, 18);
 
         if (caps & cap::FanSpeed) {
             speedCount_ = p.speedIsEnum ? p.speeds.count : uint8_t(p.speedMax - p.speedMin + 1);
@@ -434,17 +434,39 @@ public:
                 lv_obj_add_event_cb(b, onSpeed, LV_EVENT_CLICKED, this);
             }
         }
+        if ((caps & cap::FanMode) && p.modes.count <= kMaxModeButtons) {
+            // Few modes: one tap each, styled like the speed buttons.
+            modeCount_ = p.modes.count;
+            lv_obj_t* row = box(body);
+            lv_obj_set_size(row, 288, 32);
+            lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+            lv_obj_set_style_pad_column(row, 6, 0);
+            const int w = (288 - (modeCount_ - 1) * 6) / modeCount_;
+            for (uint8_t k = 0; k < modeCount_; ++k) {
+                lv_obj_t* b = box(row);
+                modeBtns_[k] = b;
+                lv_obj_set_size(b, w, 32);
+                lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+                lv_obj_set_style_radius(b, 10, 0);
+                lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+                lv_obj_t* l = label(b, p.modes.labels[k], fBody(), kText);
+                oneLine(l, w - 6);
+                lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+                lv_obj_center(l);
+                lv_obj_set_user_data(b, reinterpret_cast<void*>(intptr_t(k)));
+                lv_obj_add_event_cb(b, onModeBtn, LV_EVENT_CLICKED, this);
+            }
+        } else if (caps & cap::FanMode) {
+            lv_obj_t* row = settingRow(body, HD_ICON_WIND, "Mode");
+            mode_ = makeDropdown(row, p.modes);
+            lv_obj_add_event_cb(mode_, onMode, LV_EVENT_VALUE_CHANGED, this);
+        }
         if (caps & cap::Oscillation) {
             lv_obj_t* row = settingRow(body, HD_ICON_ARROW_LEFT_RIGHT, "Oscillation");
             osc_ = lv_switch_create(row);
             styleSwitch(osc_, kFan);
             lv_obj_align(osc_, LV_ALIGN_RIGHT_MID, -10, 0);
             lv_obj_add_event_cb(osc_, onOsc, LV_EVENT_VALUE_CHANGED, this);
-        }
-        if (caps & cap::FanMode) {
-            lv_obj_t* row = settingRow(body, HD_ICON_WIND, "Mode");
-            mode_ = makeDropdown(row, p.modes);
-            lv_obj_add_event_cb(mode_, onMode, LV_EVENT_VALUE_CHANGED, this);
         }
         if (caps & cap::Timer) {
             lv_obj_t* row = settingRow(body, HD_ICON_TIMER, "Timer");
@@ -466,7 +488,7 @@ public:
 
 private:
     lv_obj_t* settingRow(lv_obj_t* parent, const char* glyph, const char* text) {
-        lv_obj_t* row = surface(parent, 288, 42, 10);
+        lv_obj_t* row = surface(parent, 288, 38, 10);
         lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_t* i = icon(row, glyph, &hd_icons_20, kFan);
         lv_obj_align(i, LV_ALIGN_LEFT_MID, 12, 0);
@@ -515,6 +537,11 @@ private:
         }
         if (osc_) lv_obj_set_state(osc_, LV_STATE_CHECKED, s.oscillation);
         if (mode_) lv_dropdown_set_selected(mode_, s.fanMode);
+        for (uint8_t k = 0; k < modeCount_; ++k) {
+            const bool active = s.known && s.fanMode == k;
+            lv_obj_set_style_bg_color(modeBtns_[k], c(active ? (on ? kFan : kBorder) : kSurface), 0);
+            lv_obj_set_style_text_color(lv_obj_get_child(modeBtns_[k], 0), c(active && on ? kBg : kText), 0);
+        }
         if (timer_) lv_dropdown_set_selected(timer_, s.timer);
     }
 
@@ -539,6 +566,13 @@ private:
         auto* p = static_cast<FanPage*>(lv_event_get_user_data(e));
         sendCommand(p->idx_, CommandType::SetFanMode, int32_t(lv_dropdown_get_selected(p->mode_)));
     }
+    static void onModeBtn(lv_event_t* e) {
+        auto* p = static_cast<FanPage*>(lv_event_get_user_data(e));
+        haptic();
+        int v = int(intptr_t(lv_obj_get_user_data(lv_event_get_current_target_obj(e))));
+        if (!model().states[p->idx_].power) sendCommand(p->idx_, CommandType::SetPower, 1);
+        sendCommand(p->idx_, CommandType::SetFanMode, v);
+    }
     static void onTimer(lv_event_t* e) {
         auto* p = static_cast<FanPage*>(lv_event_get_user_data(e));
         sendCommand(p->idx_, CommandType::SetTimer, int32_t(lv_dropdown_get_selected(p->timer_)));
@@ -553,6 +587,9 @@ private:
     uint8_t speedCount_ = 0;
     lv_obj_t* osc_ = nullptr;
     lv_obj_t* mode_ = nullptr;
+    static constexpr uint8_t kMaxModeButtons = 4;
+    lv_obj_t* modeBtns_[kMaxModeButtons] = {};
+    uint8_t modeCount_ = 0;
     lv_obj_t* timer_ = nullptr;
 };
 

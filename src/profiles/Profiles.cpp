@@ -323,14 +323,24 @@ bool productPreset(const char* productKey, ProfileParams& p) {
     if (!productKey) return false;
     if (!strcmp(productKey, "c85duuajuaqjvjaj")) {
         // OmniBreeze tower fan (Costco), protocol 3.4. Verified 2026-11-28 by
-        // observing Smart Life changes: DP1 power, DP3 speed 1-4.
-        // Also reported, not mapped yet: DP2 "0", DP5/13/15 bool, DP21 room temp (F), DP22 timer.
+        // observing Smart Life changes: DP1 power, DP3 speed 1-4, DP5 oscillation,
+        // DP2 mode "0" Normal / "1" Natural / "2" Sleep / "3" Auto.
+        // Also reported, not mapped yet: DP13 bool, DP15 bool (off in Sleep; likely display),
+        // DP21 room temp (F), DP22 timer.
         p = ProfileParams();
         p.dpPower = 1;
         p.dpSpeed = 3;
         p.speedIsEnum = false;
         p.speedMin = 1;
         p.speedMax = 4;
+        p.dpOscillation = 5;
+        p.dpMode = 2;
+        static const char* const kModes[][2] = {{"0", "Normal"}, {"1", "Natural"}, {"2", "Sleep"}, {"3", "Auto"}};
+        for (const auto& m : kModes) {
+            copyStr(p.modes.values[p.modes.count], m[0]);
+            copyStr(p.modes.labels[p.modes.count], m[1]);
+            ++p.modes.count;
+        }
         return true;
     }
     return false;
