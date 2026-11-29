@@ -1,0 +1,27 @@
+# Build output
+.pio/
+.vscode/
+*.bin
+*.elf
+*.map
+
+# Secrets and private data — never commit
+.env
+.env.*
+!.env.example
+secrets.h
+secrets.json
+devices.local.json
+*.local.json
+credentials/
+private/
+captures/
+backups/
+
+# Node tooling
+node_modules/
+
+# OS / editor
+.DS_Store
+*.swp
+.venv/

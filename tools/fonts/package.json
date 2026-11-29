@@ -1,0 +1,12 @@
+{
+  "name": "home-deck-font-tools",
+  "private": true,
+  "description": "Generates the embedded LVGL icon fonts from Lucide (ISC).",
+  "scripts": {
+    "build": "node build-fonts.js"
+  },
+  "devDependencies": {
+    "lucide-static": "1.68.0",
+    "lv_font_conv": "1.5.3"
+  }
+}
