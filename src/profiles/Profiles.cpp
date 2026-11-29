@@ -319,6 +319,23 @@ const IProfile* findProfile(const char* id) {
     return nullptr;
 }
 
+bool productPreset(const char* productKey, ProfileParams& p) {
+    if (!productKey) return false;
+    if (!strcmp(productKey, "c85duuajuaqjvjaj")) {
+        // OmniBreeze tower fan (Costco), protocol 3.4. Verified 2026-11-28 by
+        // observing Smart Life changes: DP1 power, DP3 speed 1-4.
+        // Also reported, not mapped yet: DP2 "0", DP5/13/15 bool, DP21 room temp (F), DP22 timer.
+        p = ProfileParams();
+        p.dpPower = 1;
+        p.dpSpeed = 3;
+        p.speedIsEnum = false;
+        p.speedMin = 1;
+        p.speedMax = 4;
+        return true;
+    }
+    return false;
+}
+
 const char* profileList() { return "feit-rgbw-v1,tuya-fan-generic,tuya-switch-generic"; }
 
 }  // namespace profiles

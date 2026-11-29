@@ -123,7 +123,8 @@ void TuyaSession::drop(uint32_t now, const char* why) {
     completeInflight(Result::Offline, now);
     ++failures_;
     setError(why);
-    nextAttempt_ = now + (failures_ <= 1 ? 300 : 2000);
+    uint32_t backoff = 500u << (failures_ < 7 ? failures_ - 1 : 6);  // 0.5 s .. 32 s
+    nextAttempt_ = now + (backoff > 30000 ? 30000 : backoff);
     HD_LOG("TUYA", "%s link lost: %s", devId_.c_str(), why);
     setState(State::Backoff);
 }
@@ -251,7 +252,8 @@ void TuyaSession::sendNext(uint32_t now) {
 }
 
 void TuyaSession::onReady(uint32_t now) {
-    failures_ = 0;
+    // failures_ is cleared only once the device actually answers (handleFrame):
+    // some bulbs accept TCP and then close it while an old session lingers.
     timeouts_ = 0;
     authFailed_ = false;
     lastRxMs_ = now;
@@ -366,6 +368,7 @@ void TuyaSession::pump(uint32_t now) {
 
 void TuyaSession::handleFrame(const Message& m, uint32_t now) {
     lastRxMs_ = now;
+    if (state_ == State::Ready) failures_ = 0;  // device is really talking to us
     switch (m.cmd) {
         case cmd::SESS_KEY_NEG_RES: {
             if (state_ != State::Negotiating) return;

@@ -34,6 +34,10 @@ const IProfile* findProfile(const char* id);
 // Comma-separated list of known profile IDs (for diagnostics / provisioning).
 const char* profileList();
 
+// Datapoint mappings verified on real hardware, keyed by Tuya product key.
+// Returns true and fills `params` when the product is known.
+bool productPreset(const char* productKey, ProfileParams& params);
+
 // Shared helpers (exposed for tests).
 namespace legacy_light {
 // Feit / Tuya "type A" bulb colour string: "rrggbb0hhhssvv".

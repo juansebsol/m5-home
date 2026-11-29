@@ -142,6 +142,33 @@ void Application::reconnectWifi() {
     xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
 }
 
+void Application::tryWifi(const char* ssid, const char* password) {
+    AppRequest r;
+    r.kind = RequestKind::WifiTry;
+    copyStr(r.ssid, ssid);
+    copyStr(r.password, password);
+    xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
+    memset(r.password, 0, sizeof(r.password));
+}
+
+void Application::postImportUpdate() {
+    AppEvent e;
+    e.kind = EventKind::ImportUpdate;
+    post(e);
+}
+
+void Application::requestDiscovered() {
+    AppRequest r;
+    r.kind = RequestKind::ListDiscovered;
+    xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
+}
+
+void Application::requestWifiScan() {
+    AppRequest r;
+    r.kind = RequestKind::WifiScan;
+    xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
+}
+
 void Application::printNetworkDiagnostics() {
     AppRequest r;
     r.kind = RequestKind::Diagnostics;
@@ -167,7 +194,12 @@ void Application::applyEvent(const AppEvent& e) {
         case EventKind::Wifi:
             model_.wifiUp = e.ok;
             model_.rssi = int8_t(e.value);
-            copyStr(model_.ip, e.text);
+            copyStr(model_.ip, e.ok ? e.text : "");
+            copyStr(model_.wifiError, e.ok ? "" : e.text);
+            if (e.deviceId[0]) {
+                copyStr(model_.ssid, e.deviceId);
+                model_.wifiConfigured = true;
+            }
             break;
         case EventKind::CommandResult:
             if (!e.ok) {
@@ -253,6 +285,67 @@ void Application::handleRequest(const AppRequest& r) {
                    unsigned(gDiscovery.beaconCount()), unsigned(gDiscovery.seenCount()), unsigned(dropped_));
             gDevices.printDiagnostics();
             break;
+        case RequestKind::WifiScan: {
+            // Blocking scan (~2-4 s) on the task that owns the radio.
+            gWifi.prepareForScan(millis());
+            const int n = WiFi.scanNetworks(false, false);
+            HD_LOG("WIFI", "Scan found %d access point(s)", n);
+            int count = 0;
+            for (int i = 0; i < n; ++i) {
+                String ssid = WiFi.SSID(i);
+                if (ssid.isEmpty() || ssid.length() > 32) continue;
+                const int8_t rssi = int8_t(WiFi.RSSI(i));
+                int k = 0;  // mesh systems advertise one SSID from many nodes: keep the strongest
+                while (k < count && strcmp(scan_[k].ssid, ssid.c_str()) != 0) ++k;
+                if (k < count) {
+                    if (rssi > scan_[k].rssi) scan_[k].rssi = rssi;
+                    continue;
+                }
+                if (count >= kMaxScannedNetworks) continue;
+                copyStr(scan_[count].ssid, ssid.c_str());
+                scan_[count].rssi = rssi;
+                scan_[count].secured = WiFi.encryptionType(i) != WIFI_AUTH_OPEN;
+                ++count;
+            }
+            WiFi.scanDelete();
+            for (int a = 1; a < count; ++a) {  // strongest first
+                ScannedNetwork v = scan_[a];
+                int b = a - 1;
+                while (b >= 0 && scan_[b].rssi < v.rssi) { scan_[b + 1] = scan_[b]; --b; }
+                scan_[b + 1] = v;
+            }
+            scanCount_ = count;
+            AppEvent e;
+            e.kind = EventKind::WifiScanDone;
+            e.value = n < 0 ? n : count;
+            post(e);
+            break;
+        }
+        case RequestKind::WifiTry: {
+            AppRequest copy = r;
+            gWifi.tryCredentials(copy.ssid, copy.password);
+            memset(copy.password, 0, sizeof(copy.password));
+            break;
+        }
+        case RequestKind::ListDiscovered: {
+            const uint32_t now = millis();
+            int n = 0;
+            for (size_t i = 0; i < gDiscovery.seenCount() && n < kMaxDiscovered; ++i) {
+                const auto& sd = gDiscovery.seen(i);
+                DiscoveredDevice& d = disc_[n++];
+                copyStr(d.id, sd.info.gwId);
+                copyStr(d.ip, sd.info.ip);
+                copyStr(d.version, sd.info.version);
+                copyStr(d.productKey, sd.info.productKey);
+                d.ageMs = now - sd.lastSeenMs;
+            }
+            discCount_ = n;
+            AppEvent e;
+            e.kind = EventKind::DiscoveredList;
+            e.value = n;
+            post(e);
+            break;
+        }
         case RequestKind::Discovered:
             for (size_t i = 0; i < gDiscovery.seenCount(); ++i) {
                 const auto& s = gDiscovery.seen(i);
@@ -302,13 +395,25 @@ void Application::networkLoop() {
             }
             gDevices.setNetworkUp(gWifi.connected());
         }
+        const WifiManager::TrialResult trial = gWifi.takeTrialResult();
+        if (trial != WifiManager::TrialResult::Pending) {
+            AppEvent e;
+            e.kind = EventKind::WifiTryResult;
+            e.ok = trial == WifiManager::TrialResult::Connected;
+            copyStr(e.text, trial == WifiManager::TrialResult::WrongPassword ? "Incorrect password"
+                            : trial == WifiManager::TrialResult::NotFound    ? "Network not found"
+                            : trial == WifiManager::TrialResult::Failed      ? "No response from the network"
+                                                                             : "");
+            post(e);
+        }
         if (changed || now - lastWifiReport > 10000) {
             lastWifiReport = now;
             AppEvent e;
             e.kind = EventKind::Wifi;
             e.ok = gWifi.connected();
             e.value = gWifi.rssi();
-            copyStr(e.text, gWifi.ip().c_str());
+            copyStr(e.text, gWifi.connected() ? gWifi.ip().c_str() : gWifi.lastError());
+            copyStr(e.deviceId, gWifi.ssid().c_str());
             post(e);
         }
         if (gWifi.connected()) gDiscovery.poll(now);

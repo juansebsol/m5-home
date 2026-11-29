@@ -12,12 +12,14 @@
 
 namespace hd {
 
-enum class RequestKind : uint8_t { Device, RunScene, ReloadConfig, WifiReconnect, Diagnostics, Discovered };
+enum class RequestKind : uint8_t { Device, RunScene, ReloadConfig, WifiReconnect, Diagnostics, Discovered, WifiScan, WifiTry, ListDiscovered };
 
 struct AppRequest {
     RequestKind kind = RequestKind::Device;
     DeviceCommand cmd;
     char sceneId[16] = {};
+    char ssid[33] = {};      // WifiTry
+    char password[65] = {};  // WifiTry (wiped by the network task after use)
 };
 
 enum class EventKind : uint8_t {
@@ -26,7 +28,30 @@ enum class EventKind : uint8_t {
     SceneResult,    // ok, text
     Wifi,           // ok = connected, value = rssi, text = ip/ssid
     DevicesLoaded,  // value = device count
+    WifiScanDone,   // value = number of networks (or < 0 on failure)
+    WifiTryResult,  // ok, text = reason on failure
+    DiscoveredList, // value = number of devices in Application::discovered()
+    ImportUpdate,   // Smart Life import phase changed (see smartLifeImport())
 };
+
+// Wi-Fi scan results, written by the network task before it posts
+// WifiScanDone and read by the UI task after receiving it.
+struct ScannedNetwork {
+    char ssid[33] = {};
+    int8_t rssi = 0;
+    bool secured = false;
+};
+constexpr int kMaxScannedNetworks = 16;
+
+// Tuya devices heard on the LAN (discovery beacons), same hand-off pattern.
+struct DiscoveredDevice {
+    char id[32] = {};
+    char ip[16] = {};
+    char version[6] = {};
+    char productKey[24] = {};
+    uint32_t ageMs = 0;
+};
+constexpr int kMaxDiscovered = 24;
 
 struct AppEvent {
     EventKind kind = EventKind::DeviceState;

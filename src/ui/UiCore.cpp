@@ -47,6 +47,8 @@ int gStackDepth = 0;
 bool gSwallowing = false;
 uint32_t gLastTick = 0;
 uint32_t gLastStatus = 0;
+int gInjectX = -1, gInjectY = -1;
+uint32_t gInjectUntil = 0;
 
 // ---------------------------------------------------------------- port
 
@@ -61,6 +63,17 @@ void flushCb(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
 }
 
 void touchCb(lv_indev_t*, lv_indev_data_t* data) {
+    if (gInjectX >= 0) {
+        if (int32_t(millis() - gInjectUntil) < 0) {
+            data->point.x = gInjectX;
+            data->point.y = gInjectY;
+            data->state = LV_INDEV_STATE_PRESSED;
+            return;
+        }
+        gInjectX = -1;
+        data->state = LV_INDEV_STATE_RELEASED;
+        return;
+    }
     const auto& t = M5.Touch.getDetail();
     const bool pressed = M5.Touch.getCount() > 0 && t.isPressed() && t.y >= 0 && t.y < kScreenH;
     if (board().consumeWake() && pressed) gSwallowing = true;  // waking touch does nothing else
@@ -313,6 +326,40 @@ void toast(const char* text, bool ok) {
     lv_timer_resume(gToastTimer);
 }
 
+void injectTap(int x, int y, uint32_t holdMs) {
+    board().activity(millis());
+    board().consumeWake();
+    gInjectX = x;
+    gInjectY = y;
+    gInjectUntil = millis() + holdMs;
+}
+
+void dumpScreen() {
+    // Rows of RGB888 as base64, framed for tools/provisioning/homedeck.py.
+    static const char* b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static lgfx::rgb888_t line[kScreenW];
+    static char out[kScreenW * 4 + 8];
+    M5.Display.waitDMA();
+    printf("@HDIMG begin %d %d\n", kScreenW, kScreenH);
+    for (int y = 0; y < kScreenH; ++y) {
+        M5.Display.readRect(0, y, kScreenW, 1, line);
+        const uint8_t* src = reinterpret_cast<const uint8_t*>(line);
+        const int n = kScreenW * 3;
+        int w = 0;
+        for (int i = 0; i < n; i += 3) {
+            uint32_t v = (uint32_t(src[i]) << 16) | (uint32_t(src[i + 1]) << 8) | src[i + 2];
+            out[w++] = b64[(v >> 18) & 63];
+            out[w++] = b64[(v >> 12) & 63];
+            out[w++] = b64[(v >> 6) & 63];
+            out[w++] = b64[v & 63];
+        }
+        out[w] = 0;
+        printf("@HDIMG %d %s\n", y, out);
+    }
+    printf("@HDIMG end\n");
+    fflush(stdout);
+}
+
 // ---------------------------------------------------------------- lifecycle
 
 void begin() {
@@ -415,6 +462,7 @@ void onEvent(const AppEvent& e) {
 
 void onConfigChanged() {
     updateStatusBar();
+    if (gPage && !gPage->rebuildOnConfigChange()) return;
     // Rebuild the current page; device pages fall back home if their device vanished.
     if ((gPageId == PageId::Light || gPageId == PageId::Fan || gPageId == PageId::DeviceInfo) &&
         gPageArg >= model().config->deviceCount) {

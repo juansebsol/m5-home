@@ -135,6 +135,13 @@ void setGradientTrack(lv_obj_t* slider, const uint32_t* colors, int count) {
         slider, [](lv_event_t* e) { lv_free(lv_event_get_user_data(e)); }, LV_EVENT_DELETE, g);
 }
 
+void oneLine(lv_obj_t* l, int width) {
+    lv_obj_set_width(l, width);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+    const lv_font_t* f = lv_obj_get_style_text_font(l, LV_PART_MAIN);
+    lv_obj_set_height(l, lv_font_get_line_height(f));
+}
+
 void makeScrollable(lv_obj_t* obj) {
     lv_obj_add_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(obj, LV_DIR_VER);

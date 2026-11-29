@@ -13,6 +13,7 @@
 #include "hardware/Board.h"
 #include "profiles/Profile.h"
 #include "storage/Storage.h"
+#include "ui/Ui.h"
 #include "version.h"
 
 namespace hd {
@@ -205,6 +206,31 @@ void SerialProvisioning::handleLine(char* line) {
     } else if (!strcmp(cmd, "discover")) {
         // The network task prints one "discovered" event per beacon source.
         app().printDiscovered();
+    } else if (!strcmp(cmd, "ui.tap")) {
+        ui::injectTap(doc["x"] | 160, doc["y"] | 120, doc["hold"] | 90);
+        replyOk(cmd);
+    } else if (!strcmp(cmd, "ui.screenshot")) {
+        ui::dumpScreen();
+        replyOk(cmd);
+    } else if (!strcmp(cmd, "wifi.scanBackground")) {
+        app().requestWifiScan();  // same path as the on-screen picker; result is logged
+        replyOk(cmd);
+    } else if (!strcmp(cmd, "wifi.scan")) {
+        const int n = WiFi.scanNetworks(false, false);
+        JsonDocument r;
+        r["ok"] = n >= 0;
+        r["cmd"] = cmd;
+        r["count"] = n;
+        r["mode"] = int(WiFi.getMode());
+        JsonArray arr = r["networks"].to<JsonArray>();
+        for (int i = 0; i < n && i < 30; ++i) {
+            JsonObject o = arr.add<JsonObject>();
+            o["ssid"] = WiFi.SSID(i).c_str();
+            o["rssi"] = WiFi.RSSI(i);
+            o["ch"] = WiFi.channel(i);
+        }
+        WiFi.scanDelete();
+        reply(r);
     } else if (!strcmp(cmd, "events")) {
         streamStates_ = doc["on"] | true;
         replyOk(cmd);

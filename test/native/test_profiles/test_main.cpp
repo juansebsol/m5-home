@@ -211,6 +211,35 @@ void test_fan_integer_speed_range() {
     TEST_ASSERT_EQUAL_INT32(12, out.get(4)->i);
 }
 
+void test_omnibreeze_preset() {
+    ProfileParams p;
+    TEST_ASSERT_FALSE(productPreset("unknown", p));
+    TEST_ASSERT_TRUE(productPreset("c85duuajuaqjvjaj", p));
+    const IProfile* fan = findProfile("tuya-fan-generic");
+    const uint32_t caps = fan->capabilities(p);
+    TEST_ASSERT_TRUE(caps & cap::Power);
+    TEST_ASSERT_TRUE(caps & cap::FanSpeed);
+    TEST_ASSERT_FALSE(caps & cap::Oscillation);  // not verified, not exposed
+    // Recorded status from the real fan.
+    Dps d;
+    d.set(1, DpValue::boolean(true));
+    d.set(2, DpValue::string("0"));
+    d.set(3, DpValue::integer(2));
+    d.set(5, DpValue::boolean(true));
+    d.set(21, DpValue::integer(72));
+    d.set(22, DpValue::string("cancel"));
+    DeviceState st;
+    fan->applyDps(d, p, st);
+    TEST_ASSERT_TRUE(st.power);
+    TEST_ASSERT_EQUAL_UINT8(2, st.fanSpeed);
+    Dps out;
+    TEST_ASSERT_TRUE(fan->buildDps(command(CommandType::SetFanSpeed, 4), p, st, out));
+    TEST_ASSERT_EQUAL_INT32(4, out.get(3)->i);
+    TEST_ASSERT_EQUAL_UINT32(1, out.size());  // writes only the verified DP
+    out.clear();
+    TEST_ASSERT_FALSE(fan->buildDps(command(CommandType::SetFanSpeed, 5), p, st, out));
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_registry);
@@ -221,5 +250,6 @@ int main(int, char**) {
     RUN_TEST(test_fan_capabilities_follow_params);
     RUN_TEST(test_fan_enum_speed_roundtrip);
     RUN_TEST(test_fan_integer_speed_range);
+    RUN_TEST(test_omnibreeze_preset);
     return UNITY_END();
 }

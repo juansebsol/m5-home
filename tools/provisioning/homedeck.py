@@ -51,6 +51,7 @@ class Device:
         self.s.dtr = False  # do not reset the board on open
         self.s.rts = False
         self.s.open()
+        time.sleep(2.0)  # opening the port resets the Core2; let it boot
         self.buf = b""
         self.s.write(b"\n")  # terminate any partial line left in the device buffer
         self.s.flush()
@@ -225,6 +226,40 @@ def cmd_monitor(dev, args):
         pass
 
 
+def write_png(path, width, height, rows):
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + rows[y] for y in range(height))
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+    with open(path, "wb") as f:
+        f.write(png)
+
+
+def cmd_screenshot(dev, args):
+    import base64
+    dev.s.write(b'{"cmd":"ui.screenshot"}\n')
+    rows, size = {}, None
+    for line in dev.lines(60):
+        if line.startswith("@HDIMG begin"):
+            _, _, w, h = line.split()
+            size = (int(w), int(h))
+        elif line.startswith("@HDIMG end"):
+            break
+        elif line.startswith("@HDIMG "):
+            _, y, data = line.split(" ", 2)
+            bgr = base64.b64decode(data)  # LovyanGFX rgb888_t is stored B,G,R
+            rgb = bytearray(len(bgr))
+            rgb[0::3], rgb[1::3], rgb[2::3] = bgr[2::3], bgr[1::3], bgr[0::3]
+            rows[int(y)] = bytes(rgb)
+    if not size or len(rows) != size[1]:
+        sys.exit(f"Incomplete screenshot ({len(rows)} rows)")
+    write_png(args.out, size[0], size[1], rows)
+    print(f"Saved {args.out}")
+
+
 def cmd_setup(dev, args):
     info = dev.request({"cmd": "hello"})
     print(f"Home Deck {info['version']} on {info['board']} ({info['mac']})")
@@ -279,6 +314,11 @@ def main():
     p.add_argument("--saturation", type=int, default=100)
     p = sub.add_parser("scene")
     p.add_argument("--id", default="all-off")
+    p = sub.add_parser("screenshot")
+    p.add_argument("out", nargs="?", default="screenshot.png")
+    p = sub.add_parser("tap")
+    p.add_argument("x", type=int)
+    p.add_argument("y", type=int)
     p = sub.add_parser("raw")
     p.add_argument("json")
     args = ap.parse_args()
@@ -314,6 +354,10 @@ def main():
         check(dev.request({"cmd": "scene.run", "id": args.id}))
         r = dev.wait_events(15, lambda m: m.get("event") == "scene")
         print(r["message"] if r else "Scene started.")
+    elif c == "screenshot":
+        cmd_screenshot(dev, args)
+    elif c == "tap":
+        check(dev.request({"cmd": "ui.tap", "x": args.x, "y": args.y}))
     elif c == "raw":
         print(json.dumps(dev.request(json.loads(args.json)), indent=2))
 

@@ -19,6 +19,9 @@ using namespace theme;
 Page* createHomePage();
 Page* createLightPage(int index);
 Page* createFanPage(int index);
+Page* createWifiSetupPage();
+Page* createAddDevicePage();
+Page* createImportPage();
 
 namespace {
 
@@ -178,8 +181,7 @@ private:
         lv_obj_set_style_text_color(lv_obj_get_child(circle, 0), c(tint), 0);
         lv_obj_align(circle, LV_ALIGN_LEFT_MID, 10, 0);
         lv_obj_t* l = label(t.obj, name, fBody(), kText);
-        lv_obj_set_width(l, 84);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+        oneLine(l, 84);
         lv_obj_align(l, LV_ALIGN_LEFT_MID, 56, 0);
         lv_obj_add_event_cb(t.obj, onTile, LV_EVENT_CLICKED, &t);
     }
@@ -334,9 +336,9 @@ public:
         lv_obj_t* col = column(root, 48);
         info_ = label(col, "", fBody(), kText);
         lv_obj_set_width(info_, 288);
+        lv_obj_t* choose = pill(col, HD_ICON_WIFI, "Choose network", 160, 34);
+        lv_obj_add_event_cb(choose, [](lv_event_t*) { haptic(); navigate(PageId::WifiSetup); }, LV_EVENT_CLICKED, nullptr);
         lv_obj_t* help = label(col,
-                               "To change networks, connect over USB and run:\n"
-                               "python3 tools/provisioning/homedeck.py wifi\n\n"
                                "Home Deck only needs your local network.\n"
                                "Internet access is optional.",
                                fCaption(), kText2);
@@ -366,9 +368,12 @@ private:
             lv_label_set_text(info_, "No network configured");
         } else if (m.wifiUp) {
             lv_label_set_text_fmt(info_, "Connected to %s\nIP %s  \xE2\x80\xA2  signal %d dBm", m.ssid, m.ip, m.rssi);
+        } else if (m.wifiError[0]) {
+            lv_label_set_text_fmt(info_, "Can't join %s\n%s", m.ssid, m.wifiError);
         } else {
             lv_label_set_text_fmt(info_, "Connecting to %s...", m.ssid);
         }
+        lv_obj_set_style_text_color(info_, c(!m.wifiUp && m.wifiError[0] ? kError : kText), 0);
     }
     lv_obj_t* info_ = nullptr;
     uint32_t last_ = 0;
@@ -390,8 +395,7 @@ public:
             lv_obj_t* ic = icon(row, glyphFor(d.type), &hd_icons_20, accentFor(d.type));
             lv_obj_align(ic, LV_ALIGN_LEFT_MID, 12, 0);
             lv_obj_t* name = label(row, d.name, fBody(), kText);
-            lv_obj_set_width(name, 150);
-            lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+            oneLine(name, 150);
             lv_obj_align(name, LV_ALIGN_TOP_LEFT, 44, 7);
             char sub[48];
             snprintf(sub, sizeof(sub), "Tuya %s \xE2\x80\xA2 %s", d.protocolVersion[0] ? d.protocolVersion : "?",
@@ -530,25 +534,6 @@ private:
     uint32_t last_ = 0;
 };
 
-class AddDevicePage : public Page {
-public:
-    bool isRoot() const override { return false; }
-    void build(lv_obj_t* root) override {
-        detailHeader(root, "Add a device");
-        lv_obj_t* col = column(root, 48);
-        lv_obj_t* t = label(col,
-                            "1. Pair the device with the Smart Life app.\n"
-                            "2. Get its device ID and local key.\n"
-                            "3. Connect Home Deck to your computer and run:\n"
-                            "   homedeck.py add-device\n"
-                            "4. It appears on the dashboard right away.\n\n"
-                            "No reflashing needed. Keys stay on this device\nand are never shown on screen.",
-                            fCaption(), kText2);
-        lv_obj_set_width(t, 288);
-        lv_obj_set_style_text_line_space(t, 3, 0);
-    }
-};
-
 // ======================================================================== About
 
 class AboutPage : public Page {
@@ -631,14 +616,19 @@ public:
         lv_obj_set_style_bg_color(mark, c(kLight), 0);
         lv_obj_set_style_text_color(lv_obj_get_child(mark, 0), c(kBg), 0);
         label(col, "Welcome to Home Deck", fHeading(), kText);
-        lv_obj_t* steps = label(col,
-                                "Connect to your computer with USB-C and run\n"
-                                "python3 tools/provisioning/homedeck.py setup\n"
-                                "to add Wi-Fi and your devices.",
+        lv_obj_t* steps = label(col, "Let's connect to your home Wi-Fi.\nEverything stays on your local network.",
                                 fCaption(), kText2);
         lv_obj_set_style_text_align(steps, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_t* skip = pill(col, nullptr, "Continue to dashboard", 180, 30);
-        lv_obj_set_style_margin_top(skip, 6, 0);
+        lv_obj_t* start = pill(col, HD_ICON_WIFI, "Set up Wi-Fi", 170, 38);
+        lv_obj_set_style_bg_color(start, c(kLight), 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(start, 0), c(kBg), 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(start, 1), c(kBg), 0);
+        lv_obj_set_style_text_font(lv_obj_get_child(start, 1), fBody(), 0);
+        lv_obj_set_style_margin_top(start, 6, 0);
+        lv_obj_add_event_cb(start, [](lv_event_t*) { haptic(); navigate(PageId::WifiSetup); }, LV_EVENT_CLICKED, nullptr);
+        lv_obj_t* skip = label(col, "Skip for now", fCaption(), kMuted);
+        lv_obj_add_flag(skip, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_ext_click_area(skip, 10);
         lv_obj_add_event_cb(skip, [](lv_event_t*) { haptic(); replace(PageId::Home); }, LV_EVENT_CLICKED, nullptr);
         char foot[48];
         snprintf(foot, sizeof(foot), "v%s  \xE2\x80\xA2  %s", HD_VERSION, board().macAddress());
@@ -662,8 +652,10 @@ Page* createPage(PageId id, int arg) {
         case PageId::Display: return new DisplayPage();
         case PageId::About: return new AboutPage();
         case PageId::Setup: return new SetupPage();
-        case PageId::AddDevice: return new AddDevicePage();
+        case PageId::AddDevice: return createAddDevicePage();
+        case PageId::SmartLifeImport: return createImportPage();
         case PageId::Wifi: return new WifiPage();
+        case PageId::WifiSetup: return createWifiSetupPage();
     }
     return createHomePage();
 }

@@ -65,3 +65,5 @@ LV_FONT_DECLARE(hd_icons_48)
 #define HD_ICON_WIFI_LOW             "\xEE\x97\xB8"
 #define HD_ICON_WIFI_HIGH            "\xEE\x97\xB7"
 #define HD_ICON_WIFI_ZERO            "\xEE\x97\xB9"
+#define HD_ICON_ARROW_BIG_UP         "\xEE\x87\xA4"
+#define HD_ICON_ARROW_BIG_UP_DASH    "\xEE\x90\xA0"

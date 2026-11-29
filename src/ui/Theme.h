@@ -65,6 +65,8 @@ void styleSlider(lv_obj_t* slider, uint32_t accent);
 void styleSwitch(lv_obj_t* sw, uint32_t accent);
 void setGradientTrack(lv_obj_t* slider, const uint32_t* colors, int count);
 void makeScrollable(lv_obj_t* obj);
+// Single-line label that ends in "..." when it does not fit `width`.
+void oneLine(lv_obj_t* label, int width);
 
 }  // namespace theme
 }  // namespace ui

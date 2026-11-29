@@ -13,7 +13,7 @@
 namespace hd {
 namespace ui {
 
-enum class PageId : uint8_t { Home, Scenes, Settings, Light, Fan, Devices, DeviceInfo, Display, About, Setup, AddDevice, Wifi };
+enum class PageId : uint8_t { Home, Scenes, Settings, Light, Fan, Devices, DeviceInfo, Display, About, Setup, AddDevice, Wifi, WifiSetup, SmartLifeImport };
 
 class Page {
 public:
@@ -24,6 +24,7 @@ public:
     virtual void tick(uint32_t nowMs) { (void)nowMs; }
     virtual bool isRoot() const { return true; }       // shows the navigation bar
     virtual bool showsStatusBar() const { return true; }
+    virtual bool rebuildOnConfigChange() const { return true; }  // multi-step flows opt out
     virtual int navIndex() const { return -1; }       // highlighted tab
 };
 

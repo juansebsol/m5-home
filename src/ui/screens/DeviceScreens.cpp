@@ -42,8 +42,7 @@ Header buildHeader(lv_obj_t* root, int index, uint32_t accent) {
         },
         LV_EVENT_CLICKED, nullptr);
     h.name = label(bar, d.name, fTitle(), kText);
-    lv_obj_set_width(h.name, 180);
-    lv_label_set_long_mode(h.name, LV_LABEL_LONG_MODE_DOTS);
+    oneLine(h.name, 180);
     lv_obj_align(h.name, LV_ALIGN_TOP_LEFT, 48, 5);
     h.status = label(bar, "", fCaption(), kMuted);
     lv_obj_align(h.status, LV_ALIGN_TOP_LEFT, 48, 26);

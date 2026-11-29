@@ -39,8 +39,7 @@ public:
         lv_obj_t* header = box(root);
         lv_obj_set_size(header, kScreenW, 40);
         lv_obj_t* title = label(header, m.config->settings.room, fHeading(), kText);
-        lv_obj_set_width(title, 190);
-        lv_label_set_long_mode(title, LV_LABEL_LONG_MODE_DOTS);
+        oneLine(title, 190);
         lv_obj_align(title, LV_ALIGN_LEFT_MID, kPad, 0);
 
         if (m.config->deviceCount == 0) {
@@ -128,12 +127,10 @@ private:
         lv_obj_align(text, LV_ALIGN_LEFT_MID, 62, 0);
         lv_obj_remove_flag(text, LV_OBJ_FLAG_CLICKABLE);
         dc.name = label(text, d.name, fBody(), kText);
-        lv_obj_set_width(dc.name, w - 72);
-        lv_label_set_long_mode(dc.name, LV_LABEL_LONG_MODE_DOTS);
+        oneLine(dc.name, w - 72);
         lv_obj_align(dc.name, LV_ALIGN_TOP_LEFT, 0, 1);
         dc.status = label(text, "", fCaption(), kMuted);
-        lv_obj_set_width(dc.status, w - 72);
-        lv_label_set_long_mode(dc.status, LV_LABEL_LONG_MODE_DOTS);
+        oneLine(dc.status, w - 72);
         lv_obj_align(dc.status, LV_ALIGN_BOTTOM_LEFT, 0, -1);
     }
 

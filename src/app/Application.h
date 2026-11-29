@@ -27,6 +27,7 @@ struct UiModel {
     int8_t rssi = 0;
     char ip[16] = {};
     char ssid[33] = {};
+    char wifiError[40] = {};
     uint32_t configRevision = 0;
     int indexOf(const char* id) const;
 };
@@ -41,6 +42,13 @@ public:
     void runScene(const char* sceneId);
     void reloadConfig();                       // re-read storage, rebuild devices + UI
     void reconnectWifi();
+    void requestWifiScan();
+    // Tries new credentials; they are saved only if the connection succeeds.
+    void tryWifi(const char* ssid, const char* password);
+    const ScannedNetwork* scanResults(int& count) const { count = scanCount_; return scan_; }
+    void requestDiscovered();
+    void postImportUpdate();  // any task
+    const DiscoveredDevice* discovered(int& count) const { count = discCount_; return disc_; }
     UiModel& model() { return model_; }
 
     // Diagnostics (any task).
@@ -60,6 +68,10 @@ private:
     QueueHandle_t events_ = nullptr;
     UiModel model_;
     uint32_t nextToken_ = 1;
+    ScannedNetwork scan_[kMaxScannedNetworks];
+    int scanCount_ = 0;
+    DiscoveredDevice disc_[kMaxDiscovered];
+    int discCount_ = 0;
     volatile uint32_t dropped_ = 0;
     uint32_t lastUiMs_ = 0;
 };

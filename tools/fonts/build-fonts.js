@@ -20,7 +20,7 @@ const ICONS = [
   'sliders-horizontal', 'zap', 'sunrise', 'book-open', 'briefcase', 'bed', 'plug', 'info',
   'activity', 'rotate-cw', 'x', 'cpu', 'smartphone', 'monitor', 'vibrate', 'gauge', 'leaf',
   'snowflake', 'clock', 'arrow-left-right', 'house-wifi',
-  'lock', 'eye', 'eye-off', 'wifi-low', 'wifi-high', 'wifi-zero',
+  'lock', 'eye', 'eye-off', 'wifi-low', 'wifi-high', 'wifi-zero', 'arrow-big-up', 'arrow-big-up-dash',
 ];
 const SIZES = [16, 20, 24, 32, 48];
 
