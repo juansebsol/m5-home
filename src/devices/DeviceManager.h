@@ -10,13 +10,14 @@
 
 #include "app/AppMessages.h"
 #include "drivers/tuya/TuyaDiscoveryCodec.h"
+#include "drivers/shelly/ShellySession.h"
 #include "drivers/tuya/TuyaSession.h"
 #include "profiles/Profile.h"
 #include "storage/ConfigCodec.h"
 
 namespace hd {
 
-class DeviceManager : public tuya::TuyaSession::Listener {
+class DeviceManager : public tuya::TuyaSession::Listener, public shelly::ShellySession::Listener {
 public:
     using EventSink = void (*)(const AppEvent& e, void* ctx);
     using HostChanged = void (*)(const char* deviceId, const char* ip, const char* version, void* ctx);
@@ -32,6 +33,13 @@ public:
     void execute(const DeviceCommand& cmd);
     void runScene(const char* sceneId);
     void onBeacon(const tuya::BeaconInfo& b);
+    // A Shelly device was seen on the network (mDNS) at `ip`.
+    void onShellySeen(const char* id, const char* ip);
+    // Blocking resolver for a Shelly device ID (mDNS); called rarely, on the network task.
+    using Resolver = bool (*)(const char* id, char* ipOut, size_t ipLen);
+    void setResolver(Resolver r) { resolver_ = r; }
+    // Returns true when `id` is a Shelly device (its address is then re-resolved now).
+    bool resolveShelly(const char* id, bool& found);
 
     size_t count() const { return count_; }
     void printDiagnostics() const;
@@ -42,11 +50,19 @@ public:
     void onRequestDone(tuya::TuyaSession& s, uint32_t token, tuya::TuyaSession::Result r, uint32_t rttMs) override;
     void onUnreachable(tuya::TuyaSession& s) override;
 
+    // shelly::ShellySession::Listener
+    void onShellyStatus(shelly::ShellySession& s, const shelly::Status& st) override;
+    void onShellyDone(shelly::ShellySession& s, uint32_t token, bool ok, uint32_t rttMs) override;
+    void onShellyLink(shelly::ShellySession& s) override;
+
 private:
     struct Runtime {
         DeviceConfig cfg;
         const profiles::IProfile* profile = nullptr;
         tuya::TuyaSession session;
+        shelly::ShellySession shelly;
+        bool isShelly = false;
+        uint32_t lastResolveMs = 0;
         DeviceState state;      // what the UI shows (optimistic)
         DeviceState confirmed;  // last state reported by the device
         bool hasKey = false;
@@ -74,6 +90,10 @@ private:
     void sceneCommand(uint8_t i, CommandType t, int32_t value, uint16_t hue = 0, uint8_t sat = 0);
     void finishSceneIfDone(uint32_t nowMs, bool force);
     void trackToken(uint32_t token, uint8_t device);
+    void commandDone(uint8_t i, uint32_t token, bool ok, const char* error, uint32_t rttMs);
+    void enableLink(Runtime& r);
+    void disableLink(Runtime& r);
+    void updateHost(uint8_t i, const char* ip);
     int takeToken(uint32_t token);
 
     Runtime* devices_[kMaxDevices] = {};
@@ -88,6 +108,7 @@ private:
     EventSink sink_ = nullptr;
     void* sinkCtx_ = nullptr;
     HostChanged hostChanged_ = nullptr;
+    Resolver resolver_ = nullptr;
     void* hostCtx_ = nullptr;
 };
 

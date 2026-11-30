@@ -593,8 +593,168 @@ private:
     lv_obj_t* timer_ = nullptr;
 };
 
+// ======================================================================== Plug
+
+class PlugPage : public Page {
+public:
+    explicit PlugPage(int index) : idx_(index) {}
+    bool isRoot() const override { return false; }
+
+    void build(lv_obj_t* root) override {
+        root_ = root;
+        header_ = buildHeader(root, idx_, kSuccess);
+        lv_obj_add_event_cb(header_.power, onSwitch, LV_EVENT_VALUE_CHANGED, this);
+
+        // Hero: a big round power button with the live reading beside it.
+        circle_ = iconCircle(root, 76, HD_ICON_POWER, &hd_icons_32);
+        lv_obj_set_pos(circle_, 24, 60);
+        lv_obj_add_flag(circle_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(circle_, onCircle, LV_EVENT_CLICKED, this);
+        state_ = label(root, "", fBody(), kText2);
+        lv_obj_set_pos(state_, 118, 66);
+        watts_ = label(root, "", fDisplay(), kText);
+        lv_obj_set_pos(watts_, 118, 88);
+
+        // Meter tiles.
+        tiles_ = box(root);
+        lv_obj_set_size(tiles_, 296, 50);
+        lv_obj_set_pos(tiles_, 12, 152);
+        lv_obj_set_flex_flow(tiles_, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_column(tiles_, 6, 0);
+        const char* names[3] = {"Voltage", "Current", "Energy"};
+        for (int k = 0; k < 3; ++k) {
+            lv_obj_t* t = surface(tiles_, 94, 50, 10);
+            lv_obj_remove_flag(t, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_t* n = label(t, names[k], fCaption(), kMuted);
+            lv_obj_align(n, LV_ALIGN_TOP_LEFT, 10, 6);
+            tileValue_[k] = label(t, "-", fBody(), kText);
+            lv_obj_align(tileValue_[k], LV_ALIGN_BOTTOM_LEFT, 10, -6);
+        }
+        noMeter_ = label(root, "This device only reports on/off.", fCaption(), kMuted);
+        lv_obj_set_pos(noMeter_, 24, 166);
+
+        // Confirmation shown before cutting power to something that is using it.
+        confirm_ = surface(root, 296, 50, 12);
+        lv_obj_set_pos(confirm_, 12, 152);
+        lv_obj_remove_flag(confirm_, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_border_width(confirm_, 1, 0);
+        lv_obj_set_style_border_color(confirm_, c(kWarning), 0);
+        confirmText_ = label(confirm_, "", fCaption(), kText);
+        lv_obj_set_width(confirmText_, 130);
+        lv_obj_align(confirmText_, LV_ALIGN_LEFT_MID, 10, 0);
+        lv_obj_t* cancel = pill(confirm_, nullptr, "Cancel", 66, 34);
+        lv_obj_align(cancel, LV_ALIGN_RIGHT_MID, -82, 0);
+        lv_obj_add_event_cb(cancel, onCancel, LV_EVENT_CLICKED, this);
+        lv_obj_t* off = pill(confirm_, nullptr, "Turn off", 72, 34);
+        lv_obj_set_style_bg_color(off, c(kWarning), 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(off, 0), c(kBg), 0);
+        lv_obj_align(off, LV_ALIGN_RIGHT_MID, -6, 0);
+        lv_obj_add_event_cb(off, onConfirmOff, LV_EVENT_CLICKED, this);
+        lv_obj_add_flag(confirm_, LV_OBJ_FLAG_HIDDEN);
+        update();
+    }
+
+    void onState(int i) override {
+        if (i == idx_) update();
+    }
+    void tick(uint32_t) override { updateHeader(header_, idx_); }
+
+private:
+    void update() {
+        const DeviceState& s = model().states[idx_];
+        updateHeader(header_, idx_);
+        const bool on = s.known && s.power;
+        lv_obj_set_style_bg_color(circle_, c(on ? kSuccess : kRaised), 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(circle_, 0), c(on ? kBg : kText2), 0);
+        lv_label_set_text(state_, !s.known ? connectionLabel(s) : (on ? "On" : "Off"));
+        lv_obj_set_style_text_color(state_, c(on ? kSuccess : kText2), 0);
+        char buf[24];
+        if (s.hasMeter) {
+            formatWatts(s.powerDw, buf, sizeof(buf));
+            lv_label_set_text(watts_, buf);
+            snprintf(buf, sizeof(buf), "%u.%u V", unsigned(s.voltageDv / 10), unsigned(s.voltageDv % 10));
+            lv_label_set_text(tileValue_[0], s.voltageDv ? buf : "-");
+            snprintf(buf, sizeof(buf), "%u.%02u A", unsigned(s.currentMa / 1000), unsigned((s.currentMa % 1000) / 10));
+            lv_label_set_text(tileValue_[1], buf);
+            if (s.energyWh < 1000) {
+                snprintf(buf, sizeof(buf), "%u Wh", unsigned(s.energyWh));
+            } else {
+                snprintf(buf, sizeof(buf), "%u.%u kWh", unsigned(s.energyWh / 1000), unsigned((s.energyWh % 1000) / 100));
+            }
+            lv_label_set_text(tileValue_[2], buf);
+        } else {
+            lv_label_set_text(watts_, s.known ? (on ? "On" : "Off") : "");
+        }
+        const bool confirming = !lv_obj_has_flag(confirm_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_flag(tiles_, LV_OBJ_FLAG_HIDDEN, !s.hasMeter || confirming);
+        lv_obj_set_flag(noMeter_, LV_OBJ_FLAG_HIDDEN, s.hasMeter || !s.known || confirming);
+    }
+
+    // Turning off something that is drawing power asks first.
+    void request(bool on) {
+        const DeviceState& s = model().states[idx_];
+        if (!on && s.hasMeter && s.powerDw >= 50) {
+            char w[16], msg[48];
+            formatWatts(s.powerDw, w, sizeof(w));
+            snprintf(msg, sizeof(msg), "It's using %s.\nTurn it off?", w);
+            lv_label_set_text(confirmText_, msg);
+            lv_obj_remove_flag(confirm_, LV_OBJ_FLAG_HIDDEN);
+            update();
+            return;
+        }
+        sendCommand(idx_, CommandType::SetPower, on ? 1 : 0);
+    }
+
+    static void onSwitch(lv_event_t* e) {
+        auto* p = static_cast<PlugPage*>(lv_event_get_user_data(e));
+        haptic();
+        const bool on = lv_obj_has_state(p->header_.power, LV_STATE_CHECKED);
+        if (!on) lv_obj_add_state(p->header_.power, LV_STATE_CHECKED);  // stays on until confirmed
+        p->request(on);
+    }
+    static void onCircle(lv_event_t* e) {
+        auto* p = static_cast<PlugPage*>(lv_event_get_user_data(e));
+        haptic();
+        p->request(!model().states[p->idx_].power);
+    }
+    static void onCancel(lv_event_t* e) {
+        auto* p = static_cast<PlugPage*>(lv_event_get_user_data(e));
+        haptic();
+        lv_obj_add_flag(p->confirm_, LV_OBJ_FLAG_HIDDEN);
+        p->update();
+    }
+    static void onConfirmOff(lv_event_t* e) {
+        auto* p = static_cast<PlugPage*>(lv_event_get_user_data(e));
+        haptic();
+        lv_obj_add_flag(p->confirm_, LV_OBJ_FLAG_HIDDEN);
+        sendCommand(p->idx_, CommandType::SetPower, 0);
+        p->update();
+    }
+
+    int idx_;
+    lv_obj_t* root_ = nullptr;
+    Header header_;
+    lv_obj_t* circle_ = nullptr;
+    lv_obj_t* state_ = nullptr;
+    lv_obj_t* watts_ = nullptr;
+    lv_obj_t* tiles_ = nullptr;
+    lv_obj_t* tileValue_[3] = {};
+    lv_obj_t* noMeter_ = nullptr;
+    lv_obj_t* confirm_ = nullptr;
+    lv_obj_t* confirmText_ = nullptr;
+};
+
 }  // namespace
 
+void formatWatts(uint32_t dw, char* out, size_t n) {
+    if (dw < 100) {
+        snprintf(out, n, "%u.%u W", unsigned(dw / 10), unsigned(dw % 10));
+    } else {
+        snprintf(out, n, "%u W", unsigned((dw + 5) / 10));
+    }
+}
+
+Page* createPlugPage(int index) { return new PlugPage(index); }
 Page* createLightPage(int index) { return new LightPage(index); }
 Page* createFanPage(int index) { return new FanPage(index); }
 

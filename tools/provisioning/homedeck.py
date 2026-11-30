@@ -319,6 +319,9 @@ def main():
     p = sub.add_parser("tap")
     p.add_argument("x", type=int)
     p.add_argument("y", type=int)
+    p = sub.add_parser("swipe")
+    for a in ("x1", "y1", "x2", "y2"):
+        p.add_argument(a, type=int)
     p = sub.add_parser("raw")
     p.add_argument("json")
     args = ap.parse_args()
@@ -358,6 +361,8 @@ def main():
         cmd_screenshot(dev, args)
     elif c == "tap":
         check(dev.request({"cmd": "ui.tap", "x": args.x, "y": args.y}))
+    elif c == "swipe":
+        check(dev.request({"cmd": "ui.swipe", "x1": args.x1, "y1": args.y1, "x2": args.x2, "y2": args.y2}))
     elif c == "raw":
         print(json.dumps(dev.request(json.loads(args.json)), indent=2))
 

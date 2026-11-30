@@ -48,7 +48,8 @@ bool gSwallowing = false;
 uint32_t gLastTick = 0;
 uint32_t gLastStatus = 0;
 int gInjectX = -1, gInjectY = -1;
-uint32_t gInjectUntil = 0;
+int gInjectX2 = -1, gInjectY2 = -1;  // swipe end point (USB test tool)
+uint32_t gInjectStart = 0, gInjectUntil = 0;
 
 // ---------------------------------------------------------------- port
 
@@ -67,6 +68,14 @@ void touchCb(lv_indev_t*, lv_indev_data_t* data) {
         if (int32_t(millis() - gInjectUntil) < 0) {
             data->point.x = gInjectX;
             data->point.y = gInjectY;
+            if (gInjectX2 >= 0) {  // swipe: move linearly, then hold at the end point
+                const uint32_t total = gInjectUntil - gInjectStart;
+                const uint32_t moveMs = total > 120 ? total - 80 : total;
+                uint32_t t = millis() - gInjectStart;
+                if (t > moveMs) t = moveMs;
+                data->point.x = gInjectX + int32_t(gInjectX2 - gInjectX) * int32_t(t) / int32_t(moveMs ? moveMs : 1);
+                data->point.y = gInjectY + int32_t(gInjectY2 - gInjectY) * int32_t(t) / int32_t(moveMs ? moveMs : 1);
+            }
             data->state = LV_INDEV_STATE_PRESSED;
             return;
         }
@@ -275,6 +284,10 @@ void statusLine(int i, char* out, size_t n, uint32_t& color) {
             snprintf(out, n, "On \xE2\x80\xA2 %u%%", s.brightness);
         } else if (d.type == DeviceType::Fan && (caps & cap::FanSpeed) && s.fanSpeed) {
             snprintf(out, n, "Speed %u", s.fanSpeed);
+        } else if ((caps & cap::PowerMeter) && s.hasMeter) {
+            char w[16];
+            formatWatts(s.powerDw, w, sizeof(w));
+            snprintf(out, n, "On \xE2\x80\xA2 %s", w);
         } else {
             snprintf(out, n, "On");
         }
@@ -332,7 +345,15 @@ void injectTap(int x, int y, uint32_t holdMs) {
     board().consumeWake();
     gInjectX = x;
     gInjectY = y;
-    gInjectUntil = millis() + holdMs;
+    gInjectX2 = gInjectY2 = -1;
+    gInjectStart = millis();
+    gInjectUntil = gInjectStart + holdMs;
+}
+
+void injectSwipe(int x1, int y1, int x2, int y2, uint32_t durationMs) {
+    injectTap(x1, y1, durationMs);
+    gInjectX2 = x2;
+    gInjectY2 = y2;
 }
 
 void dumpScreen() {

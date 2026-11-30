@@ -281,6 +281,22 @@ void MultiTapInput::clear() {
     active_ = -1;
 }
 
+void MultiTapInput::setText(const char* text) {
+    clear();
+    if (!text) return;
+    size_t n = strlen(text);
+    if (n > opts_.maxLength) n = opts_.maxLength;
+    if (n >= sizeof(buf_)) n = sizeof(buf_) - 1;
+    memcpy(buf_, text, n);
+    buf_[n] = '\0';
+    len_ = uint8_t(n);
+    if (n && case_ == Case::OnceUpper) {  // continuing a name: no automatic capital
+        case_ = Case::Lower;
+        relabelKeys();
+    }
+    refresh();
+}
+
 void MultiTapInput::refresh() {
     if (!fieldText_) return;
     // Show only the tail that fits; the composing char is drawn separately.

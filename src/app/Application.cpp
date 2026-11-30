@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <M5Unified.h>
+#include <ESPmDNS.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
 
@@ -10,6 +11,8 @@
 
 #include "core/Log.h"
 #include "devices/DeviceManager.h"
+#include "drivers/shelly/ShellyApi.h"
+#include "drivers/shelly/ShellySession.h"
 #include "drivers/tuya/TuyaDiscovery.h"
 #include "hardware/Board.h"
 #include "network/WifiManager.h"
@@ -27,6 +30,16 @@ DeviceManager gDevices;
 WifiManager gWifi;
 tuya::TuyaDiscovery gDiscovery;
 AppConfig* gNetCfg = nullptr;
+bool gMdnsUp = false;
+
+// mDNS host lookup for Shelly devices ("shellyplugus-a0a3b3b8f200" -> IP). Blocks up to 2 s.
+bool resolveShellyHost(const char* id, char* ipOut, size_t ipLen) {
+    if (!gMdnsUp || !id || !id[0]) return false;
+    const IPAddress ip = MDNS.queryHost(id, 2000);
+    if (ip == IPAddress(0, 0, 0, 0)) return false;
+    snprintf(ipOut, ipLen, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+    return true;
+}
 
 template <typename T>
 T* psramNew() {
@@ -163,6 +176,20 @@ void Application::requestDiscovered() {
     xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
 }
 
+void Application::requestShellyScan() {
+    AppRequest r;
+    r.kind = RequestKind::ShellyScan;
+    xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
+}
+
+void Application::testShelly(int index, bool on) {
+    AppRequest r;
+    r.kind = RequestKind::ShellyTest;
+    r.index = uint8_t(index);
+    r.on = on;
+    xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
+}
+
 void Application::requestWifiScan() {
     AppRequest r;
     r.kind = RequestKind::WifiScan;
@@ -252,6 +279,16 @@ void Application::handleRequest(const AppRequest& r) {
         case RequestKind::Device:
             if (r.cmd.type == CommandType::Rediscover) {
                 bool found = false;
+                if (gDevices.resolveShelly(r.cmd.deviceId, found)) {
+                    AppEvent e;
+                    e.kind = EventKind::CommandResult;
+                    e.token = r.cmd.token;
+                    e.ok = found;
+                    copyStr(e.deviceId, r.cmd.deviceId);
+                    copyStr(e.text, found ? "Address refreshed" : "Not found on the network");
+                    post(e);
+                    break;
+                }
                 for (size_t i = 0; i < gDiscovery.seenCount(); ++i) {
                     if (!strcmp(gDiscovery.seen(i).info.gwId, r.cmd.deviceId)) {
                         gDevices.onBeacon(gDiscovery.seen(i).info);
@@ -346,6 +383,12 @@ void Application::handleRequest(const AppRequest& r) {
             post(e);
             break;
         }
+        case RequestKind::ShellyScan:
+            scanShelly();
+            break;
+        case RequestKind::ShellyTest:
+            runShellyTest(r.index, r.on);
+            break;
         case RequestKind::Discovered:
             for (size_t i = 0; i < gDiscovery.seenCount(); ++i) {
                 const auto& s = gDiscovery.seen(i);
@@ -356,6 +399,125 @@ void Application::handleRequest(const AppRequest& r) {
             printf("@HD {\"event\":\"discovered-end\",\"count\":%u}\n", unsigned(gDiscovery.seenCount()));
             break;
     }
+}
+
+// Finds Shelly devices with mDNS (Gen2+ advertise _shelly._tcp, Gen1 only
+// _http._tcp with a "shelly..." host name), then reads each one's identity and
+// switch state. Blocks the network task for ~4-7 s; only runs on request.
+void Application::scanShelly() {
+    if (gWifi.connected() && !gMdnsUp) gMdnsUp = MDNS.begin("homedeck");
+    if (!gWifi.connected() || !gMdnsUp) {
+        HD_LOG("SHELLY", "Scan skipped: %s", gWifi.connected() ? "mDNS unavailable" : "Wi-Fi down");
+        shellyCount_ = 0;
+        AppEvent e;
+        e.kind = EventKind::ShellyScanDone;
+        e.value = -1;
+        post(e);
+        return;
+    }
+    struct Hit {
+        char ip[16];
+        char host[40];
+    };
+    static Hit hits[kMaxShelly];
+    int hitCount = 0;
+    auto collect = [&](const char* service, bool requireShellyName) {
+        const int n = MDNS.queryService(service, "tcp");
+        for (int i = 0; i < n && hitCount < kMaxShelly; ++i) {
+            String host = MDNS.hostname(i);
+            if (requireShellyName && !host.substring(0, 6).equalsIgnoreCase("shelly")) continue;
+            const IPAddress a = MDNS.address(i);
+            if (a == IPAddress(0, 0, 0, 0)) continue;
+            char ip[16];
+            snprintf(ip, sizeof(ip), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+            bool dup = false;
+            for (int k = 0; k < hitCount; ++k) dup |= !strcmp(hits[k].ip, ip);
+            if (dup) continue;
+            copyStr(hits[hitCount].ip, ip);
+            copyStr(hits[hitCount].host, host.c_str());
+            ++hitCount;
+        }
+    };
+    collect("shelly", false);
+    collect("http", true);
+    HD_LOG("SHELLY", "mDNS found %d Shelly device(s)", hitCount);
+
+    int count = 0;
+    std::string body;
+    int status = 0;
+    for (int i = 0; i < hitCount; ++i) {
+        shelly::Info info;
+        if (!shelly::fetchBlocking(hits[i].ip, "/shelly", status, body) || status != 200 ||
+            !shelly::parseInfo(body.data(), body.size(), info)) {
+            HD_LOG("SHELLY", "%s (%s) did not answer /shelly", hits[i].host, hits[i].ip);
+            continue;
+        }
+        ShellyFound& f = shelly_[count++];
+        f = ShellyFound();
+        if (info.id[0]) {
+            copyStr(f.id, info.id);
+        } else {  // Gen1: the mDNS host name is the device ID
+            std::string id = hits[i].host;
+            for (char& ch : id) ch = char(tolower(static_cast<unsigned char>(ch)));
+            copyStr(f.id, id.c_str());
+        }
+        copyStr(f.ip, hits[i].ip);
+        copyStr(f.name, info.name);
+        copyStr(f.model, shelly::friendlyModel(info).c_str());
+        f.gen = info.gen;
+        f.type = shelly::deviceTypeFor(info);
+        f.authEnabled = info.authEnabled;
+        shelly::Status st;
+        if (!f.authEnabled && shelly::fetchBlocking(f.ip, shelly::statusPath(f.gen, 0), status, body) &&
+            status == 200 && shelly::parseStatus(body.data(), body.size(), f.gen, 0, st)) {
+            f.statusOk = true;
+            f.output = st.output;
+            f.hasMeter = st.hasMeter;
+            f.powerDw = st.powerDw;
+        }
+        gDevices.onShellySeen(f.id, f.ip);  // keeps already-added devices' addresses fresh
+        HD_LOG("SHELLY", "%s \"%s\" %s gen%u at %s%s", f.id, f.name, f.model, f.gen, f.ip,
+               f.authEnabled ? " (password set)" : "");
+    }
+    shellyCount_ = count;
+    AppEvent e;
+    e.kind = EventKind::ShellyScanDone;
+    e.value = count;
+    post(e);
+}
+
+void Application::runShellyTest(uint8_t index, bool on) {
+    AppEvent e;
+    e.kind = EventKind::ShellyTestDone;
+    e.index = index;
+    if (index >= shellyCount_) {
+        copyStr(e.text, "Device list changed");
+        post(e);
+        return;
+    }
+    ShellyFound& f = shelly_[index];
+    std::string body;
+    int status = 0;
+    if (!shelly::fetchBlocking(f.ip, shelly::setPath(f.gen, 0, on), status, body)) {
+        copyStr(e.text, "Couldn't reach the device");
+    } else if (status == 401) {
+        copyStr(e.text, "Device needs a password");
+    } else if (status != 200 || !shelly::parseSetReply(body.data(), body.size(), f.gen)) {
+        copyStr(e.text, "Device rejected the command");
+    } else {
+        e.ok = true;
+        f.output = on;
+        shelly::Status st;
+        if (shelly::fetchBlocking(f.ip, shelly::statusPath(f.gen, 0), status, body) && status == 200 &&
+            shelly::parseStatus(body.data(), body.size(), f.gen, 0, st)) {
+            f.statusOk = true;
+            f.output = st.output;
+            f.hasMeter = st.hasMeter;
+            f.powerDw = st.powerDw;
+        }
+        HD_LOG("SHELLY", "Test: %s turned %s", f.id, on ? "on" : "off");
+    }
+    post(e);
 }
 
 void Application::networkLoop() {
@@ -373,6 +535,7 @@ void Application::networkLoop() {
         },
         nullptr);
 
+    gDevices.setResolver(resolveShellyHost);
     configService().snapshot(*gNetCfg);
     gDevices.load(*gNetCfg);
     gWifi.begin();
@@ -388,6 +551,10 @@ void Application::networkLoop() {
         gWifi.loop(now);
         const bool changed = gWifi.changed();
         if (changed) {
+            if (gWifi.connected() && !gMdnsUp) {
+                gMdnsUp = MDNS.begin("homedeck");
+                HD_LOG("NETWORK", "mDNS %s", gMdnsUp ? "started (homedeck.local)" : "failed to start");
+            }
             if (gWifi.connected()) {
                 gDiscovery.start([](const tuya::BeaconInfo& b, void*) { gDevices.onBeacon(b); }, nullptr);
             } else {

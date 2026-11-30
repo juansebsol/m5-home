@@ -104,16 +104,20 @@ bool readDevice(JsonObjectConst j, DeviceConfig& d, std::string& error) {
     copyStr(d.room, j["room"] | "");
     d.type = deviceTypeFromString(j["type"] | "unknown");
     const char* driver = j["driver"] | "tuya-lan";
-    if (strcmp(driver, "tuya-lan") != 0) {
+    if (!strcmp(driver, "tuya-lan")) {
+        d.driver = DriverType::TuyaLAN;
+    } else if (!strcmp(driver, "shelly")) {
+        d.driver = DriverType::Shelly;
+    } else {
         error = "unsupported driver";
         return false;
     }
-    d.driver = DriverType::TuyaLAN;
+    const bool shelly = d.driver == DriverType::Shelly;
     copyStr(d.host, j["lastKnownIp"] | (j["host"] | ""));
-    d.port = j["port"] | 6668;
-    copyStr(d.protocolVersion, j["protocolVersion"] | "");
-    copyStr(d.profile, j["profile"] | "");
-    copyStr(d.credentialRef, j["credentialRef"] | credentialRefFor(id).c_str());
+    d.port = j["port"] | (shelly ? 80 : 6668);
+    copyStr(d.protocolVersion, j["protocolVersion"] | (shelly ? (j["generation"] | "2") : ""));
+    copyStr(d.profile, j["profile"] | (shelly ? "shelly-switch" : ""));
+    if (!shelly) copyStr(d.credentialRef, j["credentialRef"] | credentialRefFor(id).c_str());
     readParams(j["params"], d.params);
     return true;
 }
@@ -123,12 +127,17 @@ void writeDevice(JsonObject o, const DeviceConfig& d) {
     o["name"] = d.name;
     if (d.room[0]) o["room"] = d.room;
     o["type"] = toString(d.type);
-    o["driver"] = "tuya-lan";
-    o["protocolVersion"] = d.protocolVersion;
+    if (d.driver == DriverType::Shelly) {
+        o["driver"] = "shelly";
+        o["generation"] = d.protocolVersion;
+    } else {
+        o["driver"] = "tuya-lan";
+        o["protocolVersion"] = d.protocolVersion;
+    }
     if (d.host[0]) o["lastKnownIp"] = d.host;
     o["port"] = d.port;
     o["profile"] = d.profile;
-    o["credentialRef"] = d.credentialRef;
+    if (d.credentialRef[0]) o["credentialRef"] = d.credentialRef;
     JsonObject params = o["params"].to<JsonObject>();
     writeParams(params, d.params);
     if (params.size() == 0) o.remove("params");

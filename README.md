@@ -1,13 +1,13 @@
 # Home Deck
 
-A standalone touchscreen smart home controller for the **M5Stack Core2**. It controls Tuya / Smart Life lights, fans and plugs directly over your Wi-Fi: no hub, no cloud, no Home Assistant, no computer left running.
+A standalone touchscreen smart home controller for the **M5Stack Core2**. It controls Tuya / Smart Life lights, fans and plugs, and Shelly plugs, directly over your Wi-Fi: no hub, no cloud, no Home Assistant, no computer left running.
 
 ![Home dashboard on the Core2: two lamps on, two fans off](docs/images/home.png)
 
-- Local control over the Tuya LAN protocol (3.1, 3.3, 3.4). Commands confirm in ~30–70 ms and keep working with the internet down.
-- Setup happens on the device: join Wi-Fi on the screen, then import your devices from the Smart Life app by scanning a QR code.
+- Local control over the Tuya LAN protocol (3.1, 3.3, 3.4) and the Shelly HTTP API. Tuya commands confirm in ~30–70 ms; everything keeps working with the internet down.
+- Setup happens on the device: join Wi-Fi on the screen, import Tuya devices from the Smart Life app with a QR code, and pick Shelly devices from a list of what's on your network.
 - Live state: changes made in Smart Life or at the device show up on the screen.
-- Light controls (power, brightness, white temperature, colour), fan controls (power, speed, oscillation, mode), scenes ("All off", "Lights on").
+- Light controls (power, brightness, white temperature, colour), fan controls (power, speed, oscillation, mode), plug controls with live watts, scenes ("All off" for lights and fans, "Lights on").
 - Device IP addresses are picked up from the devices' own broadcasts, so DHCP changes don't break anything.
 
 ## Hardware
@@ -16,7 +16,7 @@ A standalone touchscreen smart home controller for the **M5Stack Core2**. It con
 |---|---|
 | Board | M5Stack Core2 or Core2 for AWS (ESP32-D0WDQ6-V3, 16 MB flash, 8 MB PSRAM) |
 | Wi-Fi | A 2.4 GHz network. Internet is only needed while importing devices |
-| Devices | Tuya-based Wi-Fi devices (anything that works with Smart Life). See [Supported devices](#supported-devices) |
+| Devices | Tuya-based Wi-Fi devices (anything that works with Smart Life) and Shelly Gen2+ plugs. See [Supported devices](#supported-devices) |
 
 ## Flash a new Core2
 
@@ -54,6 +54,8 @@ To keep the factory firmware, back it up before the first flash (about 13 minute
 
 The import copies each device's name and local key once, then ends the Tuya session. It doesn't need a Tuya developer account. Day-to-day control never touches the cloud.
 
+**Shelly:** **Settings → Devices → Add device → Shelly devices.** Home Deck lists every Shelly on the network with its name and live state. Tap one to switch it on and off and see which plug it is, then name it and tap **Add**. No account or key needed; the plug must already be on your Wi-Fi (set it up once in the Shelly app).
+
 > The QR sign-in uses the client ID Tuya issued to Home Assistant (it's the only public one for this flow), so Smart Life labels the request "Home Assistant". If Tuya ever blocks it, already-added devices keep working, and new ones can be added by hand (below).
 
 ## Adding devices by hand
@@ -77,6 +79,9 @@ The key is read from a hidden prompt and never printed.
 | `feit-rgbw-v1` | Feit Electric BPA800/RGBW/AG/2 and other Tuya bulbs using DPS 1–5 | Power, brightness, temperature, colour | Power on hardware; brightness/colour ranges still to confirm |
 | `tuya-fan-generic` | OmniBreeze tower fan (preset for product key `c85duuajuaqjvjaj`) | Power, speed 1–4, oscillation, mode (Normal/Natural/Sleep/Auto) | Yes |
 | `tuya-switch-generic` | Plugs and switches with power on DP 1 | Power | Not yet |
+| `shelly-switch` | Shelly Gen2+ plugs and relays, channel 0 (tested: Plus Plug US, firmware 1.1.0) | Power, watts, volts, amps, energy | Discovery and switching from the add screen. Gen1 follows the API docs, untested |
+
+Shelly state is polled every 2 s. Devices with a Shelly password aren't supported yet. Turning off a plug that's drawing more than 5 W asks for confirmation, and the Home card won't turn it off with one tap.
 
 Not supported yet: protocol 3.5, newer bulbs that use DPS 20–24, and Zigbee/Bluetooth devices behind a Tuya hub. The OmniBreeze timer and display light are reported but not mapped.
 
@@ -91,6 +96,7 @@ src/
   app/            task model: UI task (LVGL) ↔ network task, via two FreeRTOS queues
   devices/        normalised device model, DeviceManager (optimistic state, scenes)
   drivers/tuya/   Tuya LAN protocol: framing, crypto, 3.4 key exchange, sessions, discovery
+  drivers/shelly/ Shelly HTTP API (Gen1 + Gen2 RPC), polling session; found via mDNS
   profiles/       DPS ↔ state/command mapping per device family, product presets
   network/        non-blocking sockets, Wi-Fi (try-before-save credentials)
   cloud/          one-time Smart Life QR import
@@ -133,7 +139,7 @@ node tools/device-validation/gen-vectors.js > test/native/test_tuya_protocol/vec
 | `monitor` | Logs and live device state changes |
 | `cmd --id X --action power --value on` | Send a command (`power`, `brightness`, `colorTemp`, `color`, `speed`, …) |
 | `wifi`, `add-device`, `set-key`, `remove` | Provisioning. Secrets come from hidden prompts |
-| `screenshot out.png`, `tap X Y` | Read the LCD back / inject a touch, for UI work |
+| `screenshot out.png`, `tap X Y`, `swipe X1 Y1 X2 Y2` | Read the LCD back / inject touches, for UI work |
 
 ### Notes
 

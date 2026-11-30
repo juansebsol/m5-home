@@ -49,6 +49,9 @@ public:
     void requestDiscovered();
     void postImportUpdate();  // any task
     const DiscoveredDevice* discovered(int& count) const { count = discCount_; return disc_; }
+    void requestShellyScan();
+    void testShelly(int index, bool on);
+    const ShellyFound* shellyFound(int& count) const { count = shellyCount_; return shelly_; }
     UiModel& model() { return model_; }
 
     // Diagnostics (any task).
@@ -72,6 +75,10 @@ private:
     int scanCount_ = 0;
     DiscoveredDevice disc_[kMaxDiscovered];
     int discCount_ = 0;
+    ShellyFound shelly_[kMaxShelly];
+    int shellyCount_ = 0;
+    void scanShelly();
+    void runShellyTest(uint8_t index, bool on);
     volatile uint32_t dropped_ = 0;
     uint32_t lastUiMs_ = 0;
 };

@@ -189,6 +189,22 @@ private:
             lv_async_call([](void*) { replace(PageId::SmartLifeImport); }, nullptr);
         }, LV_EVENT_CLICKED, nullptr);
 
+        // Shelly: found on the network, no account or key.
+        lv_obj_t* sh = surface(col, 296, 50, 12);
+        lv_obj_add_flag(sh, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t* si = icon(sh, HD_ICON_PLUG, &hd_icons_20, kSuccess);
+        lv_obj_align(si, LV_ALIGN_LEFT_MID, 12, 0);
+        lv_obj_t* stt = label(sh, "Shelly devices", fBody(), kText);
+        lv_obj_align(stt, LV_ALIGN_TOP_LEFT, 42, 7);
+        lv_obj_t* ss = label(sh, "Find on your network, no account", fCaption(), kText2);
+        lv_obj_align(ss, LV_ALIGN_BOTTOM_LEFT, 42, -7);
+        lv_obj_t* sch = icon(sh, HD_ICON_CHEVRON_RIGHT, &hd_icons_16, kMuted);
+        lv_obj_align(sch, LV_ALIGN_RIGHT_MID, -10, 0);
+        lv_obj_add_event_cb(sh, [](lv_event_t*) {
+            haptic();
+            lv_async_call([](void*) { navigate(PageId::AddShelly); }, nullptr);
+        }, LV_EVENT_CLICKED, nullptr);
+
         if (!loaded_ || count_ == 0) {
             lv_obj_t* sp = lv_spinner_create(col);
             lv_obj_set_size(sp, 32, 32);
@@ -201,7 +217,7 @@ private:
                   kText2);
             return;
         }
-        lv_obj_t* hint = label(col, "Or add manually (device ID + local key):", fCaption(), kMuted);
+        lv_obj_t* hint = label(col, "Other Tuya devices (device ID + local key):", fCaption(), kMuted);
         lv_obj_set_width(hint, 296);
         for (int i = 0; i < count_; ++i) {
             const Candidate& cd = cands_[i];

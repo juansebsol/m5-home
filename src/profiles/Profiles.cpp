@@ -305,13 +305,49 @@ public:
     }
 };
 
+// ============================================================ Shelly switch / plug
+//
+// Shelly devices are not Tuya, but ShellySession reports their status as the
+// virtual datapoints defined in drivers/shelly/ShellyApi.h, so the same
+// optimistic-update machinery applies:
+//   1 output (bool)   2 power (0.1 W)   3 voltage (0.1 V)   4 current (mA)   5 energy (Wh)
+class ShellySwitchProfile : public IProfile {
+public:
+    const char* id() const override { return "shelly-switch"; }
+    DeviceType deviceType() const override { return DeviceType::Plug; }
+    uint32_t capabilities(const ProfileParams&) const override { return cap::Power | cap::PowerMeter; }
+
+    bool applyDps(const Dps& dps, const ProfileParams&, DeviceState& st) const override {
+        bool changed = false;
+        const DpValue* v = dps.get(1);
+        if (v && v->type == DpValue::Type::Bool) {
+            changed |= setIfChanged(st.power, v->b);
+            if (!st.known) { st.known = true; changed = true; }
+        }
+        if ((v = dps.get(2)) && v->type == DpValue::Type::Int) {
+            changed |= setIfChanged(st.hasMeter, true);
+            changed |= setIfChanged(st.powerDw, uint32_t(v->i < 0 ? 0 : v->i));
+        }
+        if ((v = dps.get(3)) && v->type == DpValue::Type::Int) changed |= setIfChanged(st.voltageDv, uint16_t(v->i));
+        if ((v = dps.get(4)) && v->type == DpValue::Type::Int) changed |= setIfChanged(st.currentMa, uint16_t(v->i));
+        if ((v = dps.get(5)) && v->type == DpValue::Type::Int) changed |= setIfChanged(st.energyWh, uint32_t(v->i));
+        return changed;
+    }
+    bool buildDps(const DeviceCommand& c, const ProfileParams&, const DeviceState& st, Dps& out) const override {
+        if (c.type == CommandType::SetPower) { out.set(1, DpValue::boolean(c.value != 0)); return true; }
+        if (c.type == CommandType::TogglePower) { out.set(1, DpValue::boolean(!st.power)); return true; }
+        return false;
+    }
+};
+
 const LegacyLightProfile kLegacyLight;
+const ShellySwitchProfile kShellySwitch;
 const GenericFanProfile kGenericFan;
 const GenericSwitchProfile kGenericSwitch;
 
 const IProfile* findProfile(const char* id) {
     if (!id) return nullptr;
-    const IProfile* all[] = {&kLegacyLight, &kGenericFan, &kGenericSwitch};
+    const IProfile* all[] = {&kLegacyLight, &kGenericFan, &kGenericSwitch, &kShellySwitch};
     for (const IProfile* p : all) {
         if (!strcmp(p->id(), id)) return p;
     }
@@ -346,7 +382,7 @@ bool productPreset(const char* productKey, ProfileParams& p) {
     return false;
 }
 
-const char* profileList() { return "feit-rgbw-v1,tuya-fan-generic,tuya-switch-generic"; }
+const char* profileList() { return "feit-rgbw-v1,tuya-fan-generic,tuya-switch-generic,shelly-switch"; }
 
 }  // namespace profiles
 }  // namespace hd

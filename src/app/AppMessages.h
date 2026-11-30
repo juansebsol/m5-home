@@ -12,7 +12,11 @@
 
 namespace hd {
 
-enum class RequestKind : uint8_t { Device, RunScene, ReloadConfig, WifiReconnect, Diagnostics, Discovered, WifiScan, WifiTry, ListDiscovered };
+enum class RequestKind : uint8_t {
+    Device, RunScene, ReloadConfig, WifiReconnect, Diagnostics, Discovered, WifiScan, WifiTry, ListDiscovered,
+    ShellyScan,  // find Shelly devices (mDNS) and read their name/state
+    ShellyTest,  // switch a not-yet-added Shelly: index into shellyFound(), on
+};
 
 struct AppRequest {
     RequestKind kind = RequestKind::Device;
@@ -20,6 +24,8 @@ struct AppRequest {
     char sceneId[16] = {};
     char ssid[33] = {};      // WifiTry
     char password[65] = {};  // WifiTry (wiped by the network task after use)
+    uint8_t index = 0;       // ShellyTest
+    bool on = false;         // ShellyTest
 };
 
 enum class EventKind : uint8_t {
@@ -32,6 +38,8 @@ enum class EventKind : uint8_t {
     WifiTryResult,  // ok, text = reason on failure
     DiscoveredList, // value = number of devices in Application::discovered()
     ImportUpdate,   // Smart Life import phase changed (see smartLifeImport())
+    ShellyScanDone, // value = number of devices in Application::shellyFound() (< 0: no network)
+    ShellyTestDone, // index into shellyFound(), ok, text = reason on failure
 };
 
 // Wi-Fi scan results, written by the network task before it posts
@@ -52,6 +60,22 @@ struct DiscoveredDevice {
     uint32_t ageMs = 0;
 };
 constexpr int kMaxDiscovered = 24;
+
+// Shelly devices found by ShellyScan, same hand-off pattern.
+struct ShellyFound {
+    char id[kIdLen] = {};
+    char ip[16] = {};
+    char name[kNameLen] = {};  // owner-set name on the device, may be empty
+    char model[28] = {};       // friendly, e.g. "Shelly Plug US"
+    uint8_t gen = 0;
+    DeviceType type = DeviceType::Plug;
+    bool authEnabled = false;
+    bool statusOk = false;
+    bool output = false;
+    bool hasMeter = false;
+    uint32_t powerDw = 0;  // 0.1 W
+};
+constexpr int kMaxShelly = 12;
 
 struct AppEvent {
     EventKind kind = EventKind::DeviceState;

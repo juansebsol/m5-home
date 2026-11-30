@@ -15,6 +15,7 @@ void onConfigChanged();
 void toast(const char* text, bool ok);
 // Development aids (USB provisioning): synthetic tap and LCD readback.
 void injectTap(int x, int y, uint32_t holdMs = 90);
+void injectSwipe(int x1, int y1, int x2, int y2, uint32_t durationMs = 300);
 void dumpScreen();
 
 }  // namespace ui

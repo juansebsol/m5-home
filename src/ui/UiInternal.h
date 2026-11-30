@@ -13,7 +13,7 @@
 namespace hd {
 namespace ui {
 
-enum class PageId : uint8_t { Home, Scenes, Settings, Light, Fan, Devices, DeviceInfo, Display, About, Setup, AddDevice, Wifi, WifiSetup, SmartLifeImport };
+enum class PageId : uint8_t { Home, Scenes, Settings, Light, Fan, Devices, DeviceInfo, Display, About, Setup, AddDevice, Wifi, WifiSetup, SmartLifeImport, Plug, AddShelly };
 
 class Page {
 public:
@@ -41,6 +41,8 @@ const char* glyphFor(DeviceType t);
 // Short status line for cards/lists, and its colour.
 void statusLine(int index, char* out, size_t n, uint32_t& color);
 const char* connectionLabel(const DeviceState& s);
+// Plug power: one decimal below 10 W ("8.5 W"), whole watts above ("85 W").
+void formatWatts(uint32_t deciWatts, char* out, size_t n);
 uint32_t sendCommand(int index, CommandType t, int32_t value = 0, uint16_t hue = 0, uint8_t sat = 0);
 void haptic();
 

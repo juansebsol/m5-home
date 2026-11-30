@@ -22,6 +22,8 @@ Page* createFanPage(int index);
 Page* createWifiSetupPage();
 Page* createAddDevicePage();
 Page* createImportPage();
+Page* createPlugPage(int index);
+Page* createAddShellyPage();
 
 namespace {
 
@@ -398,8 +400,8 @@ public:
             oneLine(name, 150);
             lv_obj_align(name, LV_ALIGN_TOP_LEFT, 44, 7);
             char sub[48];
-            snprintf(sub, sizeof(sub), "Tuya %s \xE2\x80\xA2 %s", d.protocolVersion[0] ? d.protocolVersion : "?",
-                     d.host[0] ? d.host : "no address");
+            snprintf(sub, sizeof(sub), "%s %s \xE2\x80\xA2 %s", d.driver == DriverType::Shelly ? "Shelly Gen" : "Tuya",
+                     d.protocolVersion[0] ? d.protocolVersion : "?", d.host[0] ? d.host : "no address");
             lv_obj_t* s = label(row, sub, fCaption(), kMuted);
             lv_obj_align(s, LV_ALIGN_BOTTOM_LEFT, 44, -7);
             dots_[i] = box(row);
@@ -483,9 +485,10 @@ private:
             snprintf(seen, sizeof(seen), "never");
         }
         lv_label_set_text_fmt(details_,
-                              "Status    %s\nType      %s (%s)\nDriver    Tuya LAN %s\nAddress   %s:%u\n"
+                              "Status    %s\nType      %s (%s)\nDriver    %s %s\nAddress   %s:%u\n"
                               "Device ID %s\nLast seen %s  \xE2\x80\xA2  %u ms\n%s%s",
                               connectionLabel(s), toString(d.type), d.profile,
+                              d.driver == DriverType::Shelly ? "Shelly Gen" : "Tuya LAN",
                               d.protocolVersion[0] ? d.protocolVersion : "?", d.host[0] ? d.host : "-", d.port, d.id,
                               seen, s.latencyMs, s.lastError[0] ? "Last error: " : "", s.lastError);
     }
@@ -654,6 +657,8 @@ Page* createPage(PageId id, int arg) {
         case PageId::Setup: return new SetupPage();
         case PageId::AddDevice: return createAddDevicePage();
         case PageId::SmartLifeImport: return createImportPage();
+        case PageId::Plug: return createPlugPage(arg);
+        case PageId::AddShelly: return createAddShellyPage();
         case PageId::Wifi: return new WifiPage();
         case PageId::WifiSetup: return createWifiSetupPage();
     }

@@ -33,6 +33,8 @@ public:
     void create(lv_obj_t* parent, int top, int leftInset, const Options& opts, Callback onAction, void* ctx);
     const char* text() const { return buf_; }
     void clear();
+    // Pre-fills the field (e.g. a name the device already has). Call after create().
+    void setText(const char* text);
     ~MultiTapInput();  // the widgets themselves are owned by `parent`
 
 private:

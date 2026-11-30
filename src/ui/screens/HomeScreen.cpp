@@ -7,6 +7,7 @@
 
 #include <cstdio>
 
+#include "ui/Ui.h"
 #include "ui/UiInternal.h"
 
 namespace hd {
@@ -178,7 +179,10 @@ private:
         DeviceCard* dc = static_cast<DeviceCard*>(lv_event_get_user_data(e));
         const DeviceType t = model().config->devices[dc->index].type;
         haptic();
-        navigate(t == DeviceType::Fan ? PageId::Fan : (t == DeviceType::Light ? PageId::Light : PageId::DeviceInfo),
+        navigate(t == DeviceType::Fan     ? PageId::Fan
+                 : t == DeviceType::Light ? PageId::Light
+                 : (t == DeviceType::Plug || t == DeviceType::Switch) ? PageId::Plug
+                                                                      : PageId::DeviceInfo,
                  dc->index);
     }
 
@@ -189,6 +193,15 @@ private:
         dc->lastTapMs = now;
         haptic();
         const DeviceState& s = model().states[dc->index];
+        if (s.power && s.hasMeter && s.powerDw >= 50) {
+            // A plug that is powering something: turning it off is one tap away
+            // on its own page, with a confirmation. Never from a stray tap here.
+            char w[16], msg[56];
+            formatWatts(s.powerDw, w, sizeof(w));
+            snprintf(msg, sizeof(msg), "Using %s - open it to turn off", w);
+            toast(msg, false);
+            return;
+        }
         sendCommand(dc->index, CommandType::SetPower, s.power ? 0 : 1);
     }
 

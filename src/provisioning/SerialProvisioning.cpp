@@ -209,6 +209,9 @@ void SerialProvisioning::handleLine(char* line) {
     } else if (!strcmp(cmd, "ui.tap")) {
         ui::injectTap(doc["x"] | 160, doc["y"] | 120, doc["hold"] | 90);
         replyOk(cmd);
+    } else if (!strcmp(cmd, "ui.swipe")) {
+        ui::injectSwipe(doc["x1"] | 160, doc["y1"] | 180, doc["x2"] | 160, doc["y2"] | 60, doc["ms"] | 300);
+        replyOk(cmd);
     } else if (!strcmp(cmd, "ui.screenshot")) {
         ui::dumpScreen();
         replyOk(cmd);

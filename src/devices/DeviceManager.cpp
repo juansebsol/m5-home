@@ -3,6 +3,7 @@
 #include <esp_heap_caps.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <new>
@@ -55,7 +56,7 @@ int DeviceManager::indexOf(const char* id) const {
 
 void DeviceManager::load(const AppConfig& cfg) {
     for (size_t i = 0; i < count_; ++i) {
-        devices_[i]->session.disable();
+        disableLink(*devices_[i]);
         psramDelete(devices_[i]);
         devices_[i] = nullptr;
     }
@@ -68,6 +69,21 @@ void DeviceManager::load(const AppConfig& cfg) {
         if (!r) break;
         r->cfg = cfg.devices[i];
         r->profile = profiles::findProfile(r->cfg.profile);
+        if (r->cfg.driver == DriverType::Shelly) {
+            r->isShelly = true;
+            if (!r->profile) copyStr(r->problem, "Unknown device profile");
+            r->shelly.setListener(this);
+            r->shelly.setUserData(int(count_));
+            r->shelly.configure(r->cfg.host, uint8_t(atoi(r->cfg.protocolVersion)), 0);
+            r->state.connection = r->problem[0] ? ConnectionState::Error : ConnectionState::Connecting;
+            copyStr(r->state.lastError, r->problem);
+            r->confirmed = r->state;
+            devices_[count_++] = r;
+            HD_LOG("DEVICE", "Loaded %s (Shelly gen %s, %s)%s%s", r->cfg.name, r->cfg.protocolVersion,
+                   r->cfg.host[0] ? r->cfg.host : "address unknown", r->problem[0] ? " - " : "", r->problem);
+            if (networkUp_ && !r->problem[0]) enableLink(*r);
+            continue;
+        }
         const tuya::Version v = tuya::parseVersion(r->cfg.protocolVersion);
         uint8_t key[16] = {};
         r->hasKey = CredentialStore::getKey(r->cfg.credentialRef, r->cfg.id, key);
@@ -109,9 +125,9 @@ void DeviceManager::setNetworkUp(bool up) {
     for (size_t i = 0; i < count_; ++i) {
         Runtime& r = *devices_[i];
         if (up && !r.problem[0]) {
-            r.session.enable();
+            enableLink(r);
         } else if (!up) {
-            r.session.disable();
+            disableLink(r);
         }
         recomputeConnection(uint8_t(i));
         emitState(uint8_t(i));
@@ -120,7 +136,22 @@ void DeviceManager::setNetworkUp(bool up) {
 
 void DeviceManager::loop(uint32_t nowMs) {
     nowMs_ = nowMs;
-    for (size_t i = 0; i < count_; ++i) devices_[i]->session.loop(nowMs);
+    for (size_t i = 0; i < count_; ++i) {
+        Runtime& r = *devices_[i];
+        if (!r.isShelly) {
+            r.session.loop(nowMs);
+            continue;
+        }
+        r.shelly.loop(nowMs);
+        // Shelly addresses come from mDNS; re-resolve when the device stops answering.
+        const bool lost = !r.cfg.host[0] || r.shelly.consecutiveFailures() >= 3;
+        if (lost && networkUp_ && resolver_ && !r.problem[0] &&
+            (!r.lastResolveMs || nowMs - r.lastResolveMs > 60000)) {
+            r.lastResolveMs = nowMs ? nowMs : 1;
+            char ip[16] = {};
+            if (resolver_(r.cfg.id, ip, sizeof(ip)) && ip[0]) updateHost(uint8_t(i), ip);
+        }
+    }
     finishSceneIfDone(nowMs, false);
     // Defensive: drop tokens that can no longer complete.
     for (PendingToken& p : pending_) {
@@ -141,6 +172,30 @@ void DeviceManager::emitState(uint8_t i) {
 void DeviceManager::recomputeConnection(uint8_t i) {
     Runtime& r = *devices_[i];
     ConnectionState c;
+    if (r.isShelly) {
+        if (r.problem[0]) {
+            c = ConnectionState::Error;
+        } else if (!networkUp_) {
+            c = ConnectionState::Offline;
+            copyStr(r.state.lastError, "Wi-Fi disconnected");
+        } else if (r.shelly.online()) {
+            c = ConnectionState::Online;
+            r.everOnline = true;
+            r.state.lastError[0] = '\0';
+        } else if (!strcmp(r.shelly.lastError(), "Device needs a password")) {
+            c = ConnectionState::AuthError;
+        } else if (r.shelly.consecutiveFailures() >= 2 || !r.cfg.host[0]) {
+            c = ConnectionState::Offline;
+        } else {
+            c = ConnectionState::Connecting;
+        }
+        if (c != ConnectionState::Online && c != ConnectionState::Error && r.shelly.lastError()[0]) {
+            copyStr(r.state.lastError, r.shelly.lastError());
+        }
+        r.state.connection = c;
+        r.confirmed.connection = c;
+        return;
+    }
     const TuyaSession::State st = r.session.state();
     if (r.problem[0]) {
         c = ConnectionState::Error;
@@ -214,11 +269,14 @@ int DeviceManager::takeToken(uint32_t token) {
 void DeviceManager::onRequestDone(TuyaSession& s, uint32_t token, TuyaSession::Result result, uint32_t rttMs) {
     (void)s;
     if (!token) return;  // internal refresh
-    const int i = takeToken(token);
-    if (i < 0 || size_t(i) >= count_) return;
+    const int d = takeToken(token);
+    if (d < 0 || size_t(d) >= count_) return;
+    commandDone(uint8_t(d), token, result == TuyaSession::Result::Ok, resultText(result), rttMs);
+}
+
+void DeviceManager::commandDone(uint8_t i, uint32_t token, bool ok, const char* error, uint32_t rttMs) {
     Runtime& r = *devices_[i];
     if (r.state.pending) --r.state.pending;
-    const bool ok = result == TuyaSession::Result::Ok;
     if (ok) {
         r.state.latencyMs = uint16_t(rttMs > 65535 ? 65535 : rttMs);
         r.state.lastSeenMs = nowMs_;
@@ -230,11 +288,15 @@ void DeviceManager::onRequestDone(TuyaSession& s, uint32_t token, TuyaSession::R
         r.state.connection = keep.connection;
         r.state.pending = keep.pending;
         r.state.latencyMs = keep.latencyMs;
-        copyStr(r.state.lastError, resultText(result));
-        r.session.queueQuery(0);
-        HD_LOG("DEVICE", "%s command failed: %s", r.cfg.name, resultText(result));
+        copyStr(r.state.lastError, error);
+        if (r.isShelly) {
+            r.shelly.queueRefresh();
+        } else {
+            r.session.queueQuery(0);
+        }
+        HD_LOG("DEVICE", "%s command failed: %s", r.cfg.name, error);
     }
-    emitState(uint8_t(i));
+    emitState(i);
 
     if (token & kSceneTokenFlag) {
         if (!scene_.active) return;
@@ -252,11 +314,11 @@ void DeviceManager::onRequestDone(TuyaSession& s, uint32_t token, TuyaSession::R
     }
     AppEvent e;
     e.kind = EventKind::CommandResult;
-    e.index = uint8_t(i);
+    e.index = i;
     e.ok = ok;
     e.token = token;
     copyStr(e.deviceId, r.cfg.id);
-    if (!ok) snprintf(e.text, sizeof(e.text), "%s: %s", r.cfg.name, resultText(result));
+    if (!ok) snprintf(e.text, sizeof(e.text), "%s: %s", r.cfg.name, error);
     emit(e);
 }
 
@@ -274,6 +336,15 @@ bool DeviceManager::issue(uint8_t i, const DeviceCommand& cmd) {
         error = "Wi-Fi disconnected";
     } else if (!r.profile->buildDps(cmd, r.cfg.params, r.state, dps) || dps.empty()) {
         error = "Not supported by this device";
+    } else if (r.isShelly) {
+        const tuya::DpValue* out = dps.get(shelly::kDpOutput);
+        if (!out || out->type != tuya::DpValue::Type::Bool) {
+            error = "Not supported by this device";
+        } else if (!r.cfg.host[0]) {
+            error = "Looking for the device on the network";
+        } else if (!r.shelly.queueSet(out->b, cmd.token)) {
+            error = "Device busy, try again";
+        }
     } else if (!r.session.queueControl(dps, cmd.token)) {
         error = "Device busy, try again";
     }
@@ -314,7 +385,11 @@ void DeviceManager::execute(const DeviceCommand& cmd) {
         return;
     }
     if (cmd.type == CommandType::Refresh) {
-        devices_[i]->session.queueQuery(0);
+        if (devices_[i]->isShelly) {
+            devices_[i]->shelly.queueRefresh();
+        } else {
+            devices_[i]->session.queueQuery(0);
+        }
         return;
     }
     issue(uint8_t(i), cmd);
@@ -346,8 +421,11 @@ void DeviceManager::runScene(const char* id) {
 
     if (!strcmp(id, "all-off")) {
         copyStr(scene_.name, "All off");
+        // Lights and fans only: plugs often power things that must stay on (freezers, computers).
         for (size_t i = 0; i < count_; ++i) {
-            if (devices_[i]->profile && (devices_[i]->profile->capabilities(devices_[i]->cfg.params) & cap::Power)) {
+            const DeviceType t = devices_[i]->cfg.type;
+            if ((t == DeviceType::Light || t == DeviceType::Fan) && devices_[i]->profile &&
+                (devices_[i]->profile->capabilities(devices_[i]->cfg.params) & cap::Power)) {
                 sceneCommand(uint8_t(i), CommandType::SetPower, 0);
             }
         }
@@ -466,12 +544,98 @@ void DeviceManager::onBeacon(const tuya::BeaconInfo& b) {
     }
 }
 
+void DeviceManager::enableLink(Runtime& r) {
+    if (r.isShelly) {
+        r.shelly.enable();
+    } else {
+        r.session.enable();
+    }
+}
+
+void DeviceManager::disableLink(Runtime& r) {
+    if (r.isShelly) {
+        r.shelly.disable();
+    } else {
+        r.session.disable();
+    }
+}
+
+void DeviceManager::updateHost(uint8_t i, const char* ip) {
+    Runtime& r = *devices_[i];
+    if (!ip || !ip[0] || !strcmp(r.cfg.host, ip)) return;
+    HD_LOG("DISCOVERY", "%s found at %s (was '%s')", r.cfg.name, ip, r.cfg.host);
+    copyStr(r.cfg.host, ip);
+    if (r.isShelly) {
+        r.shelly.setHost(ip);
+    } else {
+        r.session.setHost(ip);
+    }
+    recomputeConnection(i);
+    emitState(i);
+    if (hostChanged_) hostChanged_(r.cfg.id, r.cfg.host, r.cfg.protocolVersion, hostCtx_);
+}
+
+bool DeviceManager::resolveShelly(const char* id, bool& found) {
+    found = false;
+    const int i = indexOf(id);
+    if (i < 0 || !devices_[i]->isShelly) return false;
+    char ip[16] = {};
+    if (resolver_ && resolver_(id, ip, sizeof(ip)) && ip[0]) {
+        found = true;
+        devices_[i]->lastResolveMs = nowMs_ ? nowMs_ : 1;
+        updateHost(uint8_t(i), ip);
+        devices_[i]->shelly.queueRefresh();
+    }
+    return true;
+}
+
+void DeviceManager::onShellySeen(const char* id, const char* ip) {
+    const int i = indexOf(id);
+    if (i >= 0 && devices_[i]->isShelly) updateHost(uint8_t(i), ip);
+}
+
+void DeviceManager::onShellyStatus(shelly::ShellySession& s, const shelly::Status& st) {
+    const int i = s.userData();
+    if (i < 0 || size_t(i) >= count_) return;
+    Runtime& r = *devices_[i];
+    tuya::Dps dps;
+    shelly::toDps(st, dps);
+    const bool firstStatus = !r.confirmed.known;
+    r.profile->applyDps(dps, r.cfg.params, r.confirmed);
+    // While a command is in flight, keep the optimistic output but take fresh meter readings.
+    if (r.state.pending) dps.set(shelly::kDpOutput, tuya::DpValue::boolean(r.state.power));
+    const bool changed = r.profile->applyDps(dps, r.cfg.params, r.state);
+    r.state.lastSeenMs = r.confirmed.lastSeenMs = nowMs_;
+    if (firstStatus) HD_LOG("DEVICE", "%s state received (%s, %u.%u W)", r.cfg.name, st.output ? "on" : "off",
+                            unsigned(st.powerDw / 10), unsigned(st.powerDw % 10));
+    if (changed || firstStatus) emitState(uint8_t(i));
+}
+
+void DeviceManager::onShellyDone(shelly::ShellySession& s, uint32_t token, bool ok, uint32_t rttMs) {
+    (void)s;
+    if (!token) return;
+    const int d = takeToken(token);
+    if (d < 0 || size_t(d) >= count_) return;
+    commandDone(uint8_t(d), token, ok, ok ? "" : (devices_[d]->shelly.lastError()[0] ? devices_[d]->shelly.lastError() : "Device did not respond"), rttMs);
+}
+
+void DeviceManager::onShellyLink(shelly::ShellySession& s) {
+    const int i = s.userData();
+    if (i < 0 || size_t(i) >= count_) return;
+    const ConnectionState before = devices_[i]->state.connection;
+    recomputeConnection(uint8_t(i));
+    if (devices_[i]->state.connection != before) {
+        HD_LOG("DEVICE", "%s is %s", devices_[i]->cfg.name, toString(devices_[i]->state.connection));
+        emitState(uint8_t(i));
+    }
+}
+
 void DeviceManager::printDiagnostics() const {
     for (size_t i = 0; i < count_; ++i) {
         const Runtime& r = *devices_[i];
-        printf("[DEVICE] %-16s %-22s %-11s host=%s v%s session=%s latency=%ums seen=%lus ago err='%s'\n", r.cfg.name,
-               r.cfg.id, toString(r.state.connection), r.cfg.host, r.cfg.protocolVersion,
-               tuya::toString(r.session.state()), r.state.latencyMs,
+        printf("[DEVICE] %-16s %-22s %-11s host=%s %s%s session=%s latency=%ums seen=%lus ago err='%s'\n", r.cfg.name,
+               r.cfg.id, toString(r.state.connection), r.cfg.host, r.isShelly ? "shelly-gen" : "v", r.cfg.protocolVersion,
+               r.isShelly ? (r.shelly.online() ? "online" : "polling") : tuya::toString(r.session.state()), r.state.latencyMs,
                r.state.lastSeenMs ? (unsigned long)((nowMs_ - r.state.lastSeenMs) / 1000) : 0ul, r.state.lastError);
     }
 }

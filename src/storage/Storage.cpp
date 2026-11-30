@@ -143,6 +143,7 @@ bool CredentialStore::hasKey(const char* ref, const char* deviceId) {
 }
 
 bool CredentialStore::removeKey(const char* ref) {
+    if (!ref || !*ref) return true;  // devices without a key (e.g. Shelly)
     Preferences p;
     if (!p.begin("hd_cred", false)) return false;
     bool ok = p.remove(ref);

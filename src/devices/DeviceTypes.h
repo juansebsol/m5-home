@@ -22,7 +22,7 @@ constexpr size_t kMaxEnum = 8;
 constexpr size_t kEnumValueLen = 16;
 
 enum class DeviceType : uint8_t { Unknown, Light, Fan, Plug, Switch, Sensor };
-enum class DriverType : uint8_t { TuyaLAN, HTTP, MQTT };
+enum class DriverType : uint8_t { TuyaLAN, HTTP, MQTT, Shelly };
 enum class ConnectionState : uint8_t { Unknown, Discovering, Connecting, Online, Offline, AuthError, Error };
 enum class LightMode : uint8_t { Unknown, White, Colour, Scene, Music };
 
@@ -36,6 +36,7 @@ constexpr uint32_t FanSpeed = 1u << 4;
 constexpr uint32_t Oscillation = 1u << 5;
 constexpr uint32_t FanMode = 1u << 6;
 constexpr uint32_t Timer = 1u << 7;
+constexpr uint32_t PowerMeter = 1u << 8;  // watts, volts, amps, energy
 }  // namespace cap
 
 // Raw device values for an enumerated datapoint, plus display labels.
@@ -64,14 +65,14 @@ struct ProfileParams {
 // Non-secret persistent configuration. The local key lives in the
 // credential store, referenced by `credentialRef`.
 struct DeviceConfig {
-    char id[kIdLen] = {};       // authoritative identity (Tuya device ID)
+    char id[kIdLen] = {};       // authoritative identity (Tuya device ID / Shelly device ID)
     char name[kNameLen] = {};
     char room[kNameLen] = {};
     DeviceType type = DeviceType::Unknown;
     DriverType driver = DriverType::TuyaLAN;
     char host[kHostLen] = {};   // last known IP — a cache, not identity
     uint16_t port = 6668;
-    char protocolVersion[6] = {};
+    char protocolVersion[6] = {};  // Tuya "3.1"/"3.3"/"3.4"; Shelly generation "1"/"2"/...
     char profile[kProfileLen] = {};
     char credentialRef[kIdLen] = {};
     ProfileParams params;
@@ -91,6 +92,11 @@ struct DeviceState {
     bool oscillation = false;
     uint8_t fanMode = 0;     // index into params.modes
     uint8_t timer = 0;       // index into params.timers
+    bool hasMeter = false;   // power metering reported (plugs)
+    uint32_t powerDw = 0;    // 0.1 W
+    uint16_t voltageDv = 0;  // 0.1 V
+    uint16_t currentMa = 0;
+    uint32_t energyWh = 0;   // lifetime total reported by the device
     uint8_t pending = 0;     // commands in flight
     uint16_t latencyMs = 0;  // last command round trip
     uint32_t lastSeenMs = 0; // millis() of last successful exchange
