@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <string>
 
+#include "drivers/ir/IrCodec.h"
 #include "storage/ConfigCodec.h"
 
 namespace hd {
@@ -64,6 +65,28 @@ public:
     static bool save(const char* ssid, const char* password);
     static bool load(std::string& ssid, std::string& password);
     static bool clear();
+};
+
+// Learned IR buttons and the detected IR unit pins, in /ir.json (kept out of
+// config.json because raw signals can be a few hundred numbers each).
+constexpr int kMaxIrButtons = 16;
+constexpr size_t kIrNameLen = 16;
+struct IrButton {
+    char name[kIrNameLen] = {};
+    ir::Signal signal;
+};
+
+class IrStore {
+public:
+    static bool loadPins(int& rx, int& tx);
+    static bool savePins(int rx, int tx);
+    // Returns the number of buttons written to `out`.
+    static int loadButtons(const char* deviceId, IrButton* out, int max);
+    // Adds a button, or replaces the one with the same name.
+    static bool saveButton(const char* deviceId, const char* name, const ir::Signal& s);
+    static bool removeButton(const char* deviceId, const char* name);
+    static bool removeRemote(const char* deviceId);
+    static bool clearAll();
 };
 
 ConfigService& configService();

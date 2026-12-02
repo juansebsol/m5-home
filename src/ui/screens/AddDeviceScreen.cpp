@@ -205,6 +205,22 @@ private:
             lv_async_call([](void*) { navigate(PageId::AddShelly); }, nullptr);
         }, LV_EVENT_CLICKED, nullptr);
 
+        // Infrared: learn buttons from any remote (needs the M5 IR unit).
+        lv_obj_t* irr = surface(col, 296, 50, 12);
+        lv_obj_add_flag(irr, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_t* iri = icon(irr, HD_ICON_TV, &hd_icons_20, kRemote);
+        lv_obj_align(iri, LV_ALIGN_LEFT_MID, 12, 0);
+        lv_obj_t* irt = label(irr, "IR remote", fBody(), kText);
+        lv_obj_align(irt, LV_ALIGN_TOP_LEFT, 42, 7);
+        lv_obj_t* irs = label(irr, "TV, soundbar... learn its buttons", fCaption(), kText2);
+        lv_obj_align(irs, LV_ALIGN_BOTTOM_LEFT, 42, -7);
+        lv_obj_t* irch = icon(irr, HD_ICON_CHEVRON_RIGHT, &hd_icons_16, kMuted);
+        lv_obj_align(irch, LV_ALIGN_RIGHT_MID, -10, 0);
+        lv_obj_add_event_cb(irr, [](lv_event_t*) {
+            haptic();
+            lv_async_call([](void*) { navigate(PageId::AddRemote); }, nullptr);
+        }, LV_EVENT_CLICKED, nullptr);
+
         if (!loaded_ || count_ == 0) {
             lv_obj_t* sp = lv_spinner_create(col);
             lv_obj_set_size(sp, 32, 32);

@@ -71,6 +71,7 @@ bool parseAction(const char* a, CommandType& t) {
         {"speed", CommandType::SetFanSpeed},       {"oscillation", CommandType::SetOscillation},
         {"mode", CommandType::SetFanMode},         {"timer", CommandType::SetTimer},
         {"refresh", CommandType::Refresh},         {"rediscover", CommandType::Rediscover},
+        {"ir", CommandType::SendIr},
     };
     for (auto& m : map) {
         if (!strcmp(a, m.name)) {
@@ -208,6 +209,9 @@ void SerialProvisioning::handleLine(char* line) {
         app().printDiscovered();
     } else if (!strcmp(cmd, "ui.tap")) {
         ui::injectTap(doc["x"] | 160, doc["y"] | 120, doc["hold"] | 90);
+        replyOk(cmd);
+    } else if (!strcmp(cmd, "ir.selftest")) {
+        app().irSelfTest();  // result arrives as an "irSelfTest" event line
         replyOk(cmd);
     } else if (!strcmp(cmd, "ui.swipe")) {
         ui::injectSwipe(doc["x1"] | 160, doc["y1"] | 180, doc["x2"] | 160, doc["y2"] | 60, doc["ms"] | 300);

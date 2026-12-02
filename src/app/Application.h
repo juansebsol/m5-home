@@ -13,6 +13,7 @@
 #include <freertos/queue.h>
 
 #include "app/AppMessages.h"
+#include "drivers/ir/IrCodec.h"
 #include "storage/ConfigCodec.h"
 
 namespace hd {
@@ -52,6 +53,12 @@ public:
     void requestShellyScan();
     void testShelly(int index, bool on);
     const ShellyFound* shellyFound(int& count) const { count = shellyCount_; return shelly_; }
+    void learnIr();
+    void cancelIr();
+    void testIrCapture();
+    void irSelfTest();
+    const ir::Signal& irCapture() const { return irCapture_; }
+    char irPort() const { return irPort_; }  // 'A'/'B'/'C' once detected, else 0
     UiModel& model() { return model_; }
 
     // Diagnostics (any task).
@@ -77,6 +84,8 @@ private:
     int discCount_ = 0;
     ShellyFound shelly_[kMaxShelly];
     int shellyCount_ = 0;
+    ir::Signal irCapture_;
+    volatile char irPort_ = 0;
     void scanShelly();
     void runShellyTest(uint8_t index, bool on);
     volatile uint32_t dropped_ = 0;

@@ -16,6 +16,10 @@ enum class RequestKind : uint8_t {
     Device, RunScene, ReloadConfig, WifiReconnect, Diagnostics, Discovered, WifiScan, WifiTry, ListDiscovered,
     ShellyScan,  // find Shelly devices (mDNS) and read their name/state
     ShellyTest,  // switch a not-yet-added Shelly: index into shellyFound(), on
+    IrLearn,     // listen for a remote button (all ports until the IR unit is found)
+    IrCancel,
+    IrTest,      // send the last captured signal (before it is saved)
+    IrSelfTest,  // diagnostics: send the last capture and listen for its reflection
 };
 
 struct AppRequest {
@@ -40,6 +44,8 @@ enum class EventKind : uint8_t {
     ImportUpdate,   // Smart Life import phase changed (see smartLifeImport())
     ShellyScanDone, // value = number of devices in Application::shellyFound() (< 0: no network)
     ShellyTestDone, // index into shellyFound(), ok, text = reason on failure
+    IrLearned,      // ok = captured (Application::irCapture()), text = description or reason
+    IrTestDone,     // ok, text = reason on failure
 };
 
 // Wi-Fi scan results, written by the network task before it posts

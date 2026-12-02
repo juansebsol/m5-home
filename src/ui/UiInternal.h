@@ -13,7 +13,7 @@
 namespace hd {
 namespace ui {
 
-enum class PageId : uint8_t { Home, Scenes, Settings, Light, Fan, Devices, DeviceInfo, Display, About, Setup, AddDevice, Wifi, WifiSetup, SmartLifeImport, Plug, AddShelly };
+enum class PageId : uint8_t { Home, Scenes, Settings, Light, Fan, Devices, DeviceInfo, Display, About, Setup, AddDevice, Wifi, WifiSetup, SmartLifeImport, Plug, AddShelly, Remote, AddRemote };
 
 class Page {
 public:

@@ -21,8 +21,8 @@ constexpr size_t kProfileLen = 24;
 constexpr size_t kMaxEnum = 8;
 constexpr size_t kEnumValueLen = 16;
 
-enum class DeviceType : uint8_t { Unknown, Light, Fan, Plug, Switch, Sensor };
-enum class DriverType : uint8_t { TuyaLAN, HTTP, MQTT, Shelly };
+enum class DeviceType : uint8_t { Unknown, Light, Fan, Plug, Switch, Sensor, Remote };
+enum class DriverType : uint8_t { TuyaLAN, HTTP, MQTT, Shelly, IR };
 enum class ConnectionState : uint8_t { Unknown, Discovering, Connecting, Online, Offline, AuthError, Error };
 enum class LightMode : uint8_t { Unknown, White, Colour, Scene, Music };
 
@@ -37,6 +37,7 @@ constexpr uint32_t Oscillation = 1u << 5;
 constexpr uint32_t FanMode = 1u << 6;
 constexpr uint32_t Timer = 1u << 7;
 constexpr uint32_t PowerMeter = 1u << 8;  // watts, volts, amps, energy
+constexpr uint32_t IrButtons = 1u << 9;   // learned infrared buttons
 }  // namespace cap
 
 // Raw device values for an enumerated datapoint, plus display labels.
@@ -116,6 +117,7 @@ enum class CommandType : uint8_t {
     SetTimer,        // value index
     Refresh,
     Rediscover,
+    SendIr,          // value = learned button index
 };
 
 struct DeviceCommand {

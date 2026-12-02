@@ -14,6 +14,7 @@
 #include "drivers/tuya/TuyaSession.h"
 #include "profiles/Profile.h"
 #include "storage/ConfigCodec.h"
+#include "storage/Storage.h"
 
 namespace hd {
 
@@ -38,6 +39,9 @@ public:
     // Blocking resolver for a Shelly device ID (mDNS); called rarely, on the network task.
     using Resolver = bool (*)(const char* id, char* ipOut, size_t ipLen);
     void setResolver(Resolver r) { resolver_ = r; }
+    // Sends one IR signal (the network task owns the IR port).
+    using IrSender = bool (*)(const ir::Signal& s, const char*& error);
+    void setIrSender(IrSender s) { irSender_ = s; }
     // Returns true when `id` is a Shelly device (its address is then re-resolved now).
     bool resolveShelly(const char* id, bool& found);
 
@@ -62,6 +66,9 @@ private:
         tuya::TuyaSession session;
         shelly::ShellySession shelly;
         bool isShelly = false;
+        bool isIr = false;
+        IrButton* irButtons = nullptr;  // PSRAM, kMaxIrButtons, IR remotes only
+        int irCount = 0;
         uint32_t lastResolveMs = 0;
         DeviceState state;      // what the UI shows (optimistic)
         DeviceState confirmed;  // last state reported by the device
@@ -109,6 +116,8 @@ private:
     void* sinkCtx_ = nullptr;
     HostChanged hostChanged_ = nullptr;
     Resolver resolver_ = nullptr;
+    IrSender irSender_ = nullptr;
+    bool issueIr(uint8_t i, const DeviceCommand& cmd);
     void* hostCtx_ = nullptr;
 };
 

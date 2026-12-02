@@ -11,6 +11,7 @@
 
 #include "core/Log.h"
 #include "devices/DeviceManager.h"
+#include "drivers/ir/IrPort.h"
 #include "drivers/shelly/ShellyApi.h"
 #include "drivers/shelly/ShellySession.h"
 #include "drivers/tuya/TuyaDiscovery.h"
@@ -31,6 +32,10 @@ WifiManager gWifi;
 tuya::TuyaDiscovery gDiscovery;
 AppConfig* gNetCfg = nullptr;
 bool gMdnsUp = false;
+ir::IrPort gIr;
+bool gIrLearning = false;
+
+bool sendIr(const ir::Signal& s, const char*& error) { return gIr.send(s, error); }
 
 // mDNS host lookup for Shelly devices ("shellyplugus-a0a3b3b8f200" -> IP). Blocks up to 2 s.
 bool resolveShellyHost(const char* id, char* ipOut, size_t ipLen) {
@@ -187,6 +192,30 @@ void Application::testShelly(int index, bool on) {
     r.kind = RequestKind::ShellyTest;
     r.index = uint8_t(index);
     r.on = on;
+    xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
+}
+
+void Application::learnIr() {
+    AppRequest r;
+    r.kind = RequestKind::IrLearn;
+    xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
+}
+
+void Application::cancelIr() {
+    AppRequest r;
+    r.kind = RequestKind::IrCancel;
+    xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
+}
+
+void Application::testIrCapture() {
+    AppRequest r;
+    r.kind = RequestKind::IrTest;
+    xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
+}
+
+void Application::irSelfTest() {
+    AppRequest r;
+    r.kind = RequestKind::IrSelfTest;
     xQueueSend(requests_, &r, pdMS_TO_TICKS(50));
 }
 
@@ -389,6 +418,38 @@ void Application::handleRequest(const AppRequest& r) {
         case RequestKind::ShellyTest:
             runShellyTest(r.index, r.on);
             break;
+        case RequestKind::IrLearn:
+            gIr.startLearning(millis(), 20000);
+            gIrLearning = true;
+            break;
+        case RequestKind::IrCancel:
+            gIr.stopLearning();
+            gIrLearning = false;
+            break;
+        case RequestKind::IrSelfTest: {
+            ir::Signal probe = irCapture_;
+            if (probe.count == 0) {  // nothing learned this boot: a synthetic NEC frame
+                probe.protocol = ir::Protocol::Nec;
+                probe.bits = 32;
+                probe.code = 0xF708FB04u;
+            }
+            ir::Signal heard;
+            const char* err = nullptr;
+            const bool ok = gIr.selfTest(probe, heard, err);
+            printf("@HD {\"event\":\"irSelfTest\",\"ok\":%s,\"sent\":\"%s\",\"heard\":\"%s\",\"error\":\"%s\"}\n",
+                   ok ? "true" : "false", ir::describe(probe).c_str(), ok ? ir::describe(heard).c_str() : "",
+                   err ? err : "");
+            break;
+        }
+        case RequestKind::IrTest: {
+            AppEvent e;
+            e.kind = EventKind::IrTestDone;
+            const char* err = nullptr;
+            e.ok = irCapture_.count > 0 && gIr.send(irCapture_, err);
+            if (!e.ok) copyStr(e.text, err ? err : "Nothing captured yet");
+            post(e);
+            break;
+        }
         case RequestKind::Discovered:
             for (size_t i = 0; i < gDiscovery.seenCount(); ++i) {
                 const auto& s = gDiscovery.seen(i);
@@ -536,6 +597,15 @@ void Application::networkLoop() {
         nullptr);
 
     gDevices.setResolver(resolveShellyHost);
+    gDevices.setIrSender(sendIr);
+    {
+        int rx = -1, tx = -1;
+        if (IrStore::loadPins(rx, tx)) {
+            gIr.configure(rx, tx);
+            irPort_ = gIr.portName();
+            HD_LOG("IR", "IR unit on port %c (receiver GPIO%d, LED GPIO%d)", irPort_, rx, tx);
+        }
+    }
     configService().snapshot(*gNetCfg);
     gDevices.load(*gNetCfg);
     gWifi.begin();
@@ -582,6 +652,26 @@ void Application::networkLoop() {
             copyStr(e.text, gWifi.connected() ? gWifi.ip().c_str() : gWifi.lastError());
             copyStr(e.deviceId, gWifi.ssid().c_str());
             post(e);
+        }
+        if (gIrLearning) {
+            const ir::IrPort::LearnState st = gIr.poll(now);
+            if (st == ir::IrPort::LearnState::Captured || st == ir::IrPort::LearnState::TimedOut) {
+                gIrLearning = false;
+                AppEvent e;
+                e.kind = EventKind::IrLearned;
+                e.ok = st == ir::IrPort::LearnState::Captured;
+                if (e.ok) {
+                    irCapture_ = gIr.captured();
+                    if (gIr.pinsChanged()) {
+                        IrStore::savePins(gIr.rxPin(), gIr.txPin());
+                        irPort_ = gIr.portName();
+                    }
+                    copyStr(e.text, ir::describe(irCapture_).c_str());
+                } else {
+                    copyStr(e.text, "No signal received");
+                }
+                post(e);
+            }
         }
         if (gWifi.connected()) gDiscovery.poll(now);
         gDevices.loop(now);

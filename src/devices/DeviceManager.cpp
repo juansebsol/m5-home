@@ -1,10 +1,12 @@
 #include "devices/DeviceManager.h"
 
+#include <Arduino.h>
 #include <esp_heap_caps.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include <ctime>
 #include <new>
 
@@ -57,6 +59,7 @@ int DeviceManager::indexOf(const char* id) const {
 void DeviceManager::load(const AppConfig& cfg) {
     for (size_t i = 0; i < count_; ++i) {
         disableLink(*devices_[i]);
+        free(devices_[i]->irButtons);
         psramDelete(devices_[i]);
         devices_[i] = nullptr;
     }
@@ -69,6 +72,18 @@ void DeviceManager::load(const AppConfig& cfg) {
         if (!r) break;
         r->cfg = cfg.devices[i];
         r->profile = profiles::findProfile(r->cfg.profile);
+        if (r->cfg.driver == DriverType::IR) {
+            r->isIr = true;
+            r->irButtons = static_cast<IrButton*>(
+                heap_caps_calloc(kMaxIrButtons, sizeof(IrButton), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            if (r->irButtons) r->irCount = IrStore::loadButtons(r->cfg.id, r->irButtons, kMaxIrButtons);
+            r->state.connection = ConnectionState::Online;  // IR needs no network
+            r->state.known = true;
+            r->confirmed = r->state;
+            devices_[count_++] = r;
+            HD_LOG("DEVICE", "Loaded %s (IR remote, %d button(s))", r->cfg.name, r->irCount);
+            continue;
+        }
         if (r->cfg.driver == DriverType::Shelly) {
             r->isShelly = true;
             if (!r->profile) copyStr(r->problem, "Unknown device profile");
@@ -172,6 +187,7 @@ void DeviceManager::emitState(uint8_t i) {
 void DeviceManager::recomputeConnection(uint8_t i) {
     Runtime& r = *devices_[i];
     ConnectionState c;
+    if (r.isIr) return;  // always available
     if (r.isShelly) {
         if (r.problem[0]) {
             c = ConnectionState::Error;
@@ -291,7 +307,7 @@ void DeviceManager::commandDone(uint8_t i, uint32_t token, bool ok, const char* 
         copyStr(r.state.lastError, error);
         if (r.isShelly) {
             r.shelly.queueRefresh();
-        } else {
+        } else if (!r.isIr) {
             r.session.queueQuery(0);
         }
         HD_LOG("DEVICE", "%s command failed: %s", r.cfg.name, error);
@@ -326,8 +342,35 @@ void DeviceManager::onUnreachable(TuyaSession& s) {
     HD_LOG("DISCOVERY", "%s unreachable at '%s'; waiting for its next beacon", s.deviceId().c_str(), s.host());
 }
 
+bool DeviceManager::issueIr(uint8_t i, const DeviceCommand& cmd) {
+    Runtime& r = *devices_[i];
+    int button = -1;
+    if (cmd.type == CommandType::SendIr) {
+        button = cmd.value;
+    } else if (cmd.type == CommandType::SetPower || cmd.type == CommandType::TogglePower) {
+        for (int k = 0; k < r.irCount; ++k) {
+            if (!strcasecmp(r.irButtons[k].name, "Power")) button = k;
+        }
+    }
+    const char* error = nullptr;
+    bool ok = false;
+    const uint32_t start = millis();
+    if (button < 0 || button >= r.irCount) {
+        error = cmd.type == CommandType::SendIr ? "Button not found" : "Learn a Power button first";
+    } else if (!irSender_) {
+        error = "IR not available";
+    } else {
+        ok = irSender_(r.irButtons[button].signal, error);
+        if (!ok && !error) error = "IR transmit failed";
+    }
+    ++r.state.pending;
+    commandDone(i, cmd.token, ok, ok ? "" : error, millis() - start);
+    return ok;
+}
+
 bool DeviceManager::issue(uint8_t i, const DeviceCommand& cmd) {
     Runtime& r = *devices_[i];
+    if (r.isIr) return issueIr(i, cmd);
     const char* error = nullptr;
     tuya::Dps dps;
     if (r.problem[0]) {
@@ -385,6 +428,7 @@ void DeviceManager::execute(const DeviceCommand& cmd) {
         return;
     }
     if (cmd.type == CommandType::Refresh) {
+        if (devices_[i]->isIr) return;
         if (devices_[i]->isShelly) {
             devices_[i]->shelly.queueRefresh();
         } else {
@@ -635,7 +679,7 @@ void DeviceManager::printDiagnostics() const {
         const Runtime& r = *devices_[i];
         printf("[DEVICE] %-16s %-22s %-11s host=%s %s%s session=%s latency=%ums seen=%lus ago err='%s'\n", r.cfg.name,
                r.cfg.id, toString(r.state.connection), r.cfg.host, r.isShelly ? "shelly-gen" : "v", r.cfg.protocolVersion,
-               r.isShelly ? (r.shelly.online() ? "online" : "polling") : tuya::toString(r.session.state()), r.state.latencyMs,
+               r.isIr ? "ir" : r.isShelly ? (r.shelly.online() ? "online" : "polling") : tuya::toString(r.session.state()), r.state.latencyMs,
                r.state.lastSeenMs ? (unsigned long)((nowMs_ - r.state.lastSeenMs) / 1000) : 0ul, r.state.lastError);
     }
 }

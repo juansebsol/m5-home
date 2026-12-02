@@ -340,14 +340,29 @@ public:
     }
 };
 
+// ============================================================ IR remote
+//
+// Learned infrared buttons (TV, soundbar...). IR is send-only: there is no
+// state to read back, so applyDps never changes anything and DeviceManager
+// sends buttons directly instead of building datapoints.
+class IrRemoteProfile : public IProfile {
+public:
+    const char* id() const override { return "ir-remote"; }
+    DeviceType deviceType() const override { return DeviceType::Remote; }
+    uint32_t capabilities(const ProfileParams&) const override { return cap::IrButtons; }
+    bool applyDps(const Dps&, const ProfileParams&, DeviceState&) const override { return false; }
+    bool buildDps(const DeviceCommand&, const ProfileParams&, const DeviceState&, Dps&) const override { return false; }
+};
+
 const LegacyLightProfile kLegacyLight;
 const ShellySwitchProfile kShellySwitch;
+const IrRemoteProfile kIrRemote;
 const GenericFanProfile kGenericFan;
 const GenericSwitchProfile kGenericSwitch;
 
 const IProfile* findProfile(const char* id) {
     if (!id) return nullptr;
-    const IProfile* all[] = {&kLegacyLight, &kGenericFan, &kGenericSwitch, &kShellySwitch};
+    const IProfile* all[] = {&kLegacyLight, &kGenericFan, &kGenericSwitch, &kShellySwitch, &kIrRemote};
     for (const IProfile* p : all) {
         if (!strcmp(p->id(), id)) return p;
     }
@@ -382,7 +397,7 @@ bool productPreset(const char* productKey, ProfileParams& p) {
     return false;
 }
 
-const char* profileList() { return "feit-rgbw-v1,tuya-fan-generic,tuya-switch-generic,shelly-switch"; }
+const char* profileList() { return "feit-rgbw-v1,tuya-fan-generic,tuya-switch-generic,shelly-switch,ir-remote"; }
 
 }  // namespace profiles
 }  // namespace hd

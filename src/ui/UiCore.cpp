@@ -233,8 +233,12 @@ void hideToast(lv_timer_t*) {
 
 UiModel& model() { return app().model(); }
 
-uint32_t accentFor(DeviceType t) { return t == DeviceType::Fan ? kFan : (t == DeviceType::Light ? kLight : kSuccess); }
-uint32_t tintFor(DeviceType t) { return t == DeviceType::Fan ? kFanTint : kLightTint; }
+uint32_t accentFor(DeviceType t) {
+    return t == DeviceType::Fan ? kFan : t == DeviceType::Light ? kLight : t == DeviceType::Remote ? kRemote : kSuccess;
+}
+uint32_t tintFor(DeviceType t) {
+    return t == DeviceType::Fan ? kFanTint : t == DeviceType::Remote ? kRemoteTint : kLightTint;
+}
 
 const char* glyphFor(DeviceType t) {
     switch (t) {
@@ -242,6 +246,7 @@ const char* glyphFor(DeviceType t) {
         case DeviceType::Fan: return HD_ICON_FAN;
         case DeviceType::Plug:
         case DeviceType::Switch: return HD_ICON_PLUG;
+        case DeviceType::Remote: return HD_ICON_TV;
         default: return HD_ICON_ZAP;
     }
 }
@@ -264,6 +269,11 @@ void statusLine(int i, char* out, size_t n, uint32_t& color) {
     const DeviceConfig& d = m.config->devices[i];
     const uint32_t caps = m.caps[i];
     color = kMuted;
+    if (d.driver == DriverType::IR) {
+        snprintf(out, n, "%s", s.pending ? "Sending..." : "IR remote");
+        color = kText2;
+        return;
+    }
     if (s.connection == ConnectionState::Error) {
         snprintf(out, n, "Setup needed");
         color = kWarning;
@@ -486,7 +496,8 @@ void onConfigChanged() {
     updateStatusBar();
     if (gPage && !gPage->rebuildOnConfigChange()) return;
     // Rebuild the current page; device pages fall back home if their device vanished.
-    if ((gPageId == PageId::Light || gPageId == PageId::Fan || gPageId == PageId::DeviceInfo) &&
+    if ((gPageId == PageId::Light || gPageId == PageId::Fan || gPageId == PageId::DeviceInfo ||
+         gPageId == PageId::Plug || gPageId == PageId::Remote) &&
         gPageArg >= model().config->deviceCount) {
         gStackDepth = 0;
         show(PageId::Home, -1);

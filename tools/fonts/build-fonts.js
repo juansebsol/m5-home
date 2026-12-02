@@ -21,6 +21,7 @@ const ICONS = [
   'activity', 'rotate-cw', 'x', 'cpu', 'smartphone', 'monitor', 'vibrate', 'gauge', 'leaf',
   'snowflake', 'clock', 'arrow-left-right', 'house-wifi',
   'lock', 'eye', 'eye-off', 'wifi-low', 'wifi-high', 'wifi-zero', 'arrow-big-up', 'arrow-big-up-dash',
+  'tv', 'volume-1', 'volume-2', 'volume-x', 'chevron-up', 'chevron-down', 'radio', 'log-in', 'circle-dot', 'menu', 'undo-2',
 ];
 const SIZES = [16, 20, 24, 32, 48];
 

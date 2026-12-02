@@ -182,6 +182,7 @@ private:
         navigate(t == DeviceType::Fan     ? PageId::Fan
                  : t == DeviceType::Light ? PageId::Light
                  : (t == DeviceType::Plug || t == DeviceType::Switch) ? PageId::Plug
+                 : t == DeviceType::Remote                            ? PageId::Remote
                                                                       : PageId::DeviceInfo,
                  dc->index);
     }

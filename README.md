@@ -1,6 +1,6 @@
 # Home Deck
 
-A standalone touchscreen smart home controller for the **M5Stack Core2**. It controls Tuya / Smart Life lights, fans and plugs, and Shelly plugs, directly over your Wi-Fi: no hub, no cloud, no Home Assistant, no computer left running.
+A standalone touchscreen smart home controller for the **M5Stack Core2**. It controls Tuya / Smart Life lights, fans and plugs, Shelly plugs, and anything with an IR remote, directly over your Wi-Fi: no hub, no cloud, no Home Assistant, no computer left running.
 
 ![Home dashboard on the Core2: two lamps on, two fans off](docs/images/home.png)
 
@@ -8,6 +8,7 @@ A standalone touchscreen smart home controller for the **M5Stack Core2**. It con
 - Setup happens on the device: join Wi-Fi on the screen, import Tuya devices from the Smart Life app with a QR code, and pick Shelly devices from a list of what's on your network.
 - Live state: changes made in Smart Life or at the device show up on the screen.
 - Light controls (power, brightness, white temperature, colour), fan controls (power, speed, oscillation, mode), plug controls with live watts, scenes ("All off" for lights and fans, "Lights on").
+- IR remotes: learn buttons from your TV's remote on the screen and send them from the Core2 (needs the M5Stack IR Unit).
 - Device IP addresses are picked up from the devices' own broadcasts, so DHCP changes don't break anything.
 
 ## Hardware
@@ -17,6 +18,7 @@ A standalone touchscreen smart home controller for the **M5Stack Core2**. It con
 | Board | M5Stack Core2 or Core2 for AWS (ESP32-D0WDQ6-V3, 16 MB flash, 8 MB PSRAM) |
 | Wi-Fi | A 2.4 GHz network. Internet is only needed while importing devices |
 | Devices | Tuya-based Wi-Fi devices (anything that works with Smart Life) and Shelly Gen2+ plugs. See [Supported devices](#supported-devices) |
+| IR (optional) | M5Stack IR Unit on any Grove port, for TVs and other IR devices |
 
 ## Flash a new Core2
 
@@ -56,6 +58,8 @@ The import copies each device's name and local key once, then ends the Tuya sess
 
 **Shelly:** **Settings → Devices → Add device → Shelly devices.** Home Deck lists every Shelly on the network with its name and live state. Tap one to switch it on and off and see which plug it is, then name it and tap **Add**. No account or key needed; the plug must already be on your Wi-Fi (set it up once in the Shelly app).
 
+**IR remotes:** plug the IR Unit into any Grove port, then **Settings → Devices → Add device → IR remote** and name it. Tap **Learn Power**, press Power on your real remote close to the unit, tap **Test** while aiming at the TV, then **Save**. Add more buttons with **+ Learn**; hold a button to re-learn or delete it. The port is detected on the first capture. Buttons are stored in `/ir.json` on the device, so no reflashing.
+
 > The QR sign-in uses the client ID Tuya issued to Home Assistant (it's the only public one for this flow), so Smart Life labels the request "Home Assistant". If Tuya ever blocks it, already-added devices keep working, and new ones can be added by hand (below).
 
 ## Adding devices by hand
@@ -81,6 +85,8 @@ The key is read from a hidden prompt and never printed.
 | `tuya-switch-generic` | Plugs and switches with power on DP 1 | Power | Not yet |
 | `shelly-switch` | Shelly Gen2+ plugs and relays, channel 0 (tested: Plus Plug US, firmware 1.1.0) | Power, watts, volts, amps, energy | Discovery and switching from the add screen. Gen1 follows the API docs, untested |
 
+| `ir-remote` | Any IR remote. NEC, Samsung and Sony are decoded and re-sent cleanly; anything else is replayed as captured | Learned buttons, Power from the Home card | Samsung TV power, M5Stack IR Unit on port C |
+
 Shelly state is polled every 2 s. Devices with a Shelly password aren't supported yet. Turning off a plug that's drawing more than 5 W asks for confirmation, and the Home card won't turn it off with one tap.
 
 Not supported yet: protocol 3.5, newer bulbs that use DPS 20–24, and Zigbee/Bluetooth devices behind a Tuya hub. The OmniBreeze timer and display light are reported but not mapped.
@@ -97,6 +103,7 @@ src/
   devices/        normalised device model, DeviceManager (optimistic state, scenes)
   drivers/tuya/   Tuya LAN protocol: framing, crypto, 3.4 key exchange, sessions, discovery
   drivers/shelly/ Shelly HTTP API (Gen1 + Gen2 RPC), polling session; found via mDNS
+  drivers/ir/     IR codec (NEC/Samsung/Sony/raw), Grove port auto-detect, RMT transmit
   profiles/       DPS ↔ state/command mapping per device family, product presets
   network/        non-blocking sockets, Wi-Fi (try-before-save credentials)
   cloud/          one-time Smart Life QR import
@@ -143,6 +150,7 @@ node tools/device-validation/gen-vectors.js > test/native/test_tuya_protocol/vec
 
 ### Notes
 
+- IR transmit range with the M5 IR Unit is short (a couple of metres, aimed). `homedeck.py raw '{"cmd":"ir.selftest"}'` checks the LED against the unit's own receiver.
 - The bulbs accept one local connection at a time. After the Core2 reboots, they can take up to a minute to drop the old session and accept the new one.
 - Keys are stored in NVS, which isn't encrypted unless you enable flash encryption. Treat the device like a house key.
 - Rebuild the icon fonts after changing the icon list: `cd tools/fonts && npm ci && npm run build`.

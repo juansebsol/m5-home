@@ -11,6 +11,7 @@ const char* toString(DeviceType t) {
         case DeviceType::Plug: return "plug";
         case DeviceType::Switch: return "switch";
         case DeviceType::Sensor: return "sensor";
+        case DeviceType::Remote: return "remote";
         default: return "unknown";
     }
 }
@@ -22,6 +23,7 @@ DeviceType deviceTypeFromString(const char* s) {
     if (!strcmp(s, "plug")) return DeviceType::Plug;
     if (!strcmp(s, "switch")) return DeviceType::Switch;
     if (!strcmp(s, "sensor")) return DeviceType::Sensor;
+    if (!strcmp(s, "remote")) return DeviceType::Remote;
     return DeviceType::Unknown;
 }
 

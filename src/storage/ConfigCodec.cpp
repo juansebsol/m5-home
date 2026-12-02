@@ -108,11 +108,19 @@ bool readDevice(JsonObjectConst j, DeviceConfig& d, std::string& error) {
         d.driver = DriverType::TuyaLAN;
     } else if (!strcmp(driver, "shelly")) {
         d.driver = DriverType::Shelly;
+    } else if (!strcmp(driver, "ir")) {
+        d.driver = DriverType::IR;
     } else {
         error = "unsupported driver";
         return false;
     }
     const bool shelly = d.driver == DriverType::Shelly;
+    if (d.driver == DriverType::IR) {  // buttons live in /ir.json
+        copyStr(d.profile, j["profile"] | "ir-remote");
+        if (d.type == DeviceType::Unknown) d.type = DeviceType::Remote;
+        readParams(j["params"], d.params);
+        return true;
+    }
     copyStr(d.host, j["lastKnownIp"] | (j["host"] | ""));
     d.port = j["port"] | (shelly ? 80 : 6668);
     copyStr(d.protocolVersion, j["protocolVersion"] | (shelly ? (j["generation"] | "2") : ""));
@@ -127,6 +135,11 @@ void writeDevice(JsonObject o, const DeviceConfig& d) {
     o["name"] = d.name;
     if (d.room[0]) o["room"] = d.room;
     o["type"] = toString(d.type);
+    if (d.driver == DriverType::IR) {
+        o["driver"] = "ir";
+        o["profile"] = d.profile;
+        return;
+    }
     if (d.driver == DriverType::Shelly) {
         o["driver"] = "shelly";
         o["generation"] = d.protocolVersion;
