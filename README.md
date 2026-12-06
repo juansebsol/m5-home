@@ -62,6 +62,24 @@ The import copies each device's name and local key once, then ends the Tuya sess
 
 > The QR sign-in uses the client ID Tuya issued to Home Assistant (it's the only public one for this flow), so Smart Life labels the request "Home Assistant". If Tuya ever blocks it, already-added devices keep working, and new ones can be added by hand (below).
 
+## Back up and restore
+
+Before you flash something else onto the Core2, save it with everything you set up: firmware, devices, keys, Wi-Fi and IR buttons. The backup takes about 12 minutes:
+
+```bash
+python3 tools/backup/stack.py backup
+```
+
+The backup goes to `private/backups/home-deck-<date>.bin`. It is checked against the board after reading. To put the Core2 back exactly as it was:
+
+```bash
+python3 tools/backup/stack.py restore private/backups/home-deck-<date>.bin
+```
+
+To keep a newer Home Deck build and restore only the settings, run `restore-data` with the same file. `list` shows your saved backups.
+
+Backups hold device keys and your Wi-Fi password unencrypted. `private/` is git-ignored, so keep them there and don't share them. For a clean setup, flash normally (`pio run -t upload`) then tap **Settings → About & diagnostics → Reset configuration**.
+
 ## Adding devices by hand
 
 Home Deck lists every Tuya device it hears on the network. **Add device** lets you pick one, choose its type, name it and type its 16-character local key. To find a local key, use the [Tuya IoT platform](https://iot.tuya.com) (Cloud project → Link App Account → API Explorer → Query Device Details → `local_key`).
@@ -112,7 +130,7 @@ src/
   hardware/       M5Unified: display, power, haptics, LED bar, RTC
   ui/             LVGL 9 screens, theme, multi-tap keypad, Lucide icon fonts
 test/native/      host unit tests
-tools/            discovery listener, test-vector generator, USB tool, font builder
+tools/            discovery listener, test-vector generator, USB tool, font builder, backup/restore
 ```
 
 Pinned dependencies: espressif32 8.0.0 (Arduino core 3.3.12), M5Unified/M5GFX 0.3.0, LVGL 9.5.0, ArduinoJson 7.4.3.
