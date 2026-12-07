@@ -65,10 +65,11 @@ void VoiceService::begin() {
 
 // ------------------------------------------------------------------ UI task
 
-bool VoiceService::startCapture(Capture c) {
+bool VoiceService::startCapture(Capture c, bool afterWake, uint32_t fromChunk) {
     if (active_ || !requests_) return false;
     VoiceRequest r;
-    r.op = VoiceRequest::Op::Capture;
+    r.op = afterWake ? VoiceRequest::Op::WakeCommand : VoiceRequest::Op::Capture;
+    r.fromChunk = fromChunk;
     r.capture = c;
     r.seq = ++seq_;
     if (xQueueSend(requests_, &r, 0) != pdTRUE) return false;
@@ -376,6 +377,7 @@ void VoiceService::taskLoop() {
             ev.kind = VoiceEvent::Kind::WakeCheck;
             ev.capture = Capture::Wake;
             ev.burstMs = uint32_t(burstFrames_) * 20;
+            ev.streamChunk = engine().streamChunks();  // the command after a wake starts here
             engine().takeRecent();
             ev.peak = engine().peak();
             engine().embed(ev.embedding, ev.timing);
@@ -383,15 +385,22 @@ void VoiceService::taskLoop() {
             xQueueSend(events_, &ev, pdMS_TO_TICKS(50));
             continue;
         }
-        if (engine().streaming()) engine().streamStop();  // a Listen or a take needs the microphone
+        ev = VoiceEvent();
+        ev.capture = r.capture;
+        ev.seq = r.seq;
+        // After a wake the stream keeps running and the command comes from it, from the moment the
+        // wake word ended: no restart gap. Everything else needs the microphone to itself.
+        const bool fromStream = r.op == VoiceRequest::Op::WakeCommand && engine().streaming();
+        if (!fromStream && engine().streaming()) engine().streamStop();
         if (r.op == VoiceRequest::Op::Bench) {
             bench();
             continue;
         }
-        ev = VoiceEvent();
-        ev.capture = r.capture;
-        ev.seq = r.seq;
-        if (!engine().ready() || !engine().record(ev.timing.recordMs)) {
+        const bool recorded = engine().ready() &&
+                              (fromStream ? engine().takeFromStream(r.fromChunk, kWakeCommandChunks, ev.timing.recordMs)
+                                          : engine().record(ev.timing.recordMs));
+        if (fromStream) activity_.reset();
+        if (!recorded) {
             ev.kind = VoiceEvent::Kind::Failed;
             xQueueSend(events_, &ev, pdMS_TO_TICKS(200));
             continue;
@@ -501,7 +510,29 @@ void VoiceService::decideWake(const VoiceEvent& e) {
     board().glow(0xEA, 0xC9, 0x8D, 4000);  // amber like the mic, until the command is handled
     wakeGlow_ = true;
     ui::showVoiceListen();
-    listen();
+    listenAfterWake(e.streamChunk);
+}
+
+}  // namespace voice
+}  // namespace hd
+
+namespace hd {
+namespace voice {
+
+// After a wake: the same Listen, but its audio comes from the running stream (2.5 s from the
+// moment the wake word ended), so nothing said straight after the buzz is lost.
+void VoiceService::listenAfterWake(uint32_t fromChunk) {
+    if (words().count() == 0) {
+        ui::toast("Teach a word first: Settings > Voice", false);
+        return;
+    }
+    if (!startCapture(Capture::Listen, true, fromChunk)) {
+        printf("[LISTEN] not started after the wake: busy\n");
+        return;
+    }
+    listen_ = ListenOutcome();
+    listen_.stage = ListenOutcome::Stage::Recording;
+    notify(Capture::Listen);
 }
 
 }  // namespace voice

@@ -106,7 +106,9 @@ public:
 
 private:
     struct VoiceRequest {
-        enum class Op : uint8_t { Capture, Bench } op = Op::Capture;
+        // WakeCommand: the command after a wake, taken from the running stream from `fromChunk` on.
+        enum class Op : uint8_t { Capture, Bench, WakeCommand } op = Op::Capture;
+        uint32_t fromChunk = 0;
         Capture capture = Capture::Listen;
         uint32_t seq = 0;
     };
@@ -117,13 +119,15 @@ private:
         float peak = 0;
         CaptureTiming timing;
         uint32_t burstMs = 0;  // WakeCheck: how long the speech burst was
+        uint32_t streamChunk = 0;  // WakeCheck: stream position when the burst ended
         float embedding[kDim] = {};
     };
 
     static void taskEntry(void* arg);
     void taskLoop();
     void bench();
-    bool startCapture(Capture c);
+    bool startCapture(Capture c, bool afterWake = false, uint32_t fromChunk = 0);
+    void listenAfterWake(uint32_t fromChunk);
     void apply(const VoiceEvent& e);
     void decide(const VoiceEvent& e);
     void finishListen();
