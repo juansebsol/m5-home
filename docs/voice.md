@@ -101,7 +101,31 @@ On the Core2 (240 MHz), with Home Deck's 5 saved devices (2 Tuya lamps, a Tuya f
 | Time per word (`bench`: 10 runs of tiny-voice's synthetic 1 s clip, Wi-Fi connected, scratch in PSRAM) | **295.5 ms**: front end 50.2 ms + encoder 245.3 ms (fastest 283.0, slowest 313.0). tiny-voice measured 227 ms with the scratch in internal RAM and no Wi-Fi |
 | Wi-Fi | No drop in 30 minutes of normal running (screen, 5 devices, voice task idle). The USB screen dump (`{"cmd":"ui.screenshot"}`, about 27 s of serial output) dropped Wi-Fi each time it ran, for 25-50 s (reason 200, missed beacons). Not yet checked whether Home Deck without voice does the same |
 
-**Not measured yet on the Core2:** a taught word switching a real device (with its score, margin and round trip), time per word on real speech through Listen, and `ui_gap_ms` during a Listen. Also not tried with voice running: a Smart Life import (its TLS buffers are in PSRAM, but it hasn't been run in this build).
+### First voice test (one speaker, 4 words, 2026-12-06)
+
+Four words taught, 8 takes each, no take had to be redone and no word was flagged as sounding like another:
+
+| Word | Device | Take consistency |
+|---|---|---|
+| Right Light | Room Right Lamp (Tuya) | 0.73–0.86 |
+| Left Light | Room Left Lamp (Tuya) | 0.78–0.94 |
+| Fan | Fan (Tuya) | 0.76–0.94 |
+| Scent | Diffuser (Shelly plug) | 0.86–0.96 |
+
+Then 18 Listens over about 7 minutes, from the serial log:
+
+| What | Result |
+|---|---|
+| Outcome | **12 recognised, and each device confirmed the command**: Right Light ×4, Left Light ×4, Scent ×2, Fan ×2. 6 answered "Not sure" and sent nothing: Right Light at 0.660, 0.636 and 0.717; Fan at 0.766 with a 0.725 lead (just under 0.787); one at 0.491 whose intended word wasn't recorded; one with almost no sound (peak 0.029, score 0.128). No Listen switched a different device than the word it picked |
+| Scores when recognised | 0.823–0.939; leads over the runner-up 0.280–0.921 |
+| Round trip, command sent → device confirmed | Tuya lamps 26–100 ms, Tuya fan 135–248 ms, Shelly plug 316–373 ms |
+| Time per word on real speech | Front end 49.9–65.1 ms, encoder 245.1–290.5 ms, matching 0.09–0.13 ms; recording 1,443–1,465 ms. Teaching: encoder 243.1–275.7 ms over 32 takes |
+| UI during recording + encoding (`ui_gap_ms`) | Longest UI loop pause 23–54 ms: the screen kept drawing |
+| Wi-Fi | Up for every Listen; no disconnect and no crash in the whole session |
+
+One speaker and 18 tries is a first check, not an accuracy figure. "Right Light" was the weak word: recognised 4 times, and the closest word in 3 of the "Not sure" answers. Its takes were the least consistent (0.73–0.86); teaching it again would likely help.
+
+**Not tried yet with voice running:** a Smart Life import (its TLS buffers are in PSRAM, but it hasn't been run in this build), and words said by a second person.
 
 ## Limits
 
