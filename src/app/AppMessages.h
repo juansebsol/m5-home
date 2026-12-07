@@ -46,6 +46,7 @@ enum class EventKind : uint8_t {
     ShellyTestDone, // index into shellyFound(), ok, text = reason on failure
     IrLearned,      // ok = captured (Application::irCapture()), text = description or reason
     IrTestDone,     // ok, text = reason on failure
+    Voice,          // voice build: a Listen (index 0) or teaching take (index 1) changed; see voice::service()
 };
 
 // Wi-Fi scan results, written by the network task before it posts

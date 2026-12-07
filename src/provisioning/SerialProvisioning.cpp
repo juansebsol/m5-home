@@ -16,6 +16,10 @@
 #include "ui/Ui.h"
 #include "version.h"
 
+#if HD_VOICE
+#include "voice/VoiceService.h"
+#endif
+
 namespace hd {
 
 namespace {
@@ -154,8 +158,14 @@ void SerialProvisioning::handleLine(char* line) {
                "Commands: hello, diag, discover, events, wifi.set, device.add, device.setKey, device.rename, "
                "device.remove, device.list, device.command, scene.run, config.get, config.import, settings.set, "
                "reboot, reset\"}\n");
+#if HD_VOICE
+        printf("@HD {\"ok\":true,\"voice\":\"plain-text commands: listen, words, bench, mem\"}\n");
+#endif
         return;
     }
+#if HD_VOICE
+    if (*line != '{' && voice::service().handleSerial(line)) return;  // listen, words, bench, mem
+#endif
     if (*line != '{') {
         replyError(nullptr, "expected a JSON object");
         return;

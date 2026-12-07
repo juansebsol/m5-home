@@ -13,7 +13,8 @@
 namespace hd {
 namespace ui {
 
-enum class PageId : uint8_t { Home, Scenes, Settings, Light, Fan, Devices, DeviceInfo, Display, About, Setup, AddDevice, Wifi, WifiSetup, SmartLifeImport, Plug, AddShelly, Remote, AddRemote };
+enum class PageId : uint8_t { Home, Scenes, Settings, Light, Fan, Devices, DeviceInfo, Display, About, Setup, AddDevice, Wifi, WifiSetup, SmartLifeImport, Plug, AddShelly, Remote, AddRemote,
+                            VoiceListen, Voice, VoiceWord, VoiceTeach, VoiceRename };  // Voice*: voice build only
 
 class Page {
 public:
@@ -26,6 +27,8 @@ public:
     virtual bool showsStatusBar() const { return true; }
     virtual bool rebuildOnConfigChange() const { return true; }  // multi-step flows opt out
     virtual int navIndex() const { return -1; }       // highlighted tab
+    // Core2 touch buttons (0 = A, 1 = B, 2 = C). Return true when the page handled it.
+    virtual bool onButton(int b) { (void)b; return false; }
 };
 
 void navigate(PageId id, int arg = -1);

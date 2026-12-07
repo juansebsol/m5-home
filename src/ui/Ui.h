@@ -18,5 +18,10 @@ void injectTap(int x, int y, uint32_t holdMs = 90);
 void injectSwipe(int x1, int y1, int x2, int y2, uint32_t durationMs = 300);
 void dumpScreen();
 
+#if HD_VOICE
+// Voice build: opens the Listen screen (no-op when it is already showing).
+void showVoiceListen();
+#endif
+
 }  // namespace ui
 }  // namespace hd

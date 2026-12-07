@@ -23,6 +23,10 @@
 #include "ui/Ui.h"
 #include "version.h"
 
+#if HD_VOICE
+#include "voice/VoiceService.h"
+#endif
+
 namespace hd {
 
 namespace {
@@ -67,7 +71,13 @@ int UiModel::indexOf(const char* id) const {
 }
 
 void Application::begin() {
+#if HD_VOICE
+    // Before Wi-Fi and the display take memory: the voice encoder's buffers.
+    voice::service().allocate();
+    board().begin(true /* microphone */);
+#else
     board().begin();
+#endif
     HD_LOG("BOOT", "Home Deck v%s (%s)", HD_VERSION, HD_BUILD_DATE);
     HD_LOG("HARDWARE", "Heap %u KB free, PSRAM %u KB (%u KB free), flash %u MB, CPU %u MHz",
            unsigned(ESP.getFreeHeap() / 1024), unsigned(ESP.getPsramSize() / 1024),
@@ -81,6 +91,9 @@ void Application::begin() {
 
     requests_ = xQueueCreate(16, sizeof(AppRequest));
     events_ = xQueueCreate(48, sizeof(AppEvent));
+#if HD_VOICE
+    voice::service().begin();  // taught words, the voice task (microphone + encoder)
+#endif
 
     ui::begin();
     provisioning().begin();
@@ -272,6 +285,9 @@ void Application::applyEvent(const AppEvent& e) {
         default:
             break;
     }
+#if HD_VOICE
+    voice::service().onEvent(e);  // a Listen waiting for its device command
+#endif
     ui::onEvent(e);
     provisioning().onEvent(e);
 }
@@ -287,6 +303,9 @@ void Application::loopUi() {
 
     AppEvent e;
     for (int i = 0; i < 16 && xQueueReceive(events_, &e, 0) == pdTRUE; ++i) applyEvent(e);
+#if HD_VOICE
+    voice::service().loop(now);
+#endif
 
     ui::loop(now);
     // Yield; LVGL timers run at ~60 Hz while the screen is awake.

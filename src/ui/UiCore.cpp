@@ -20,7 +20,10 @@ using namespace theme;
 
 namespace {
 
-constexpr int kBufLines = 40;
+#ifndef HD_DRAW_LINES
+#define HD_DRAW_LINES 40  // rows per display draw buffer (two buffers, internal DMA RAM)
+#endif
+constexpr int kBufLines = HD_DRAW_LINES;
 
 lv_display_t* gDisplay = nullptr;
 lv_indev_t* gTouch = nullptr;
@@ -448,15 +451,16 @@ void begin() {
 void loop(uint32_t now) {
     if (!board().screenAsleep()) {
         // Core2 capacitive buttons under the screen mirror the navigation bar.
-        if (M5.BtnA.wasClicked()) {
+        const int b = M5.BtnA.wasClicked() ? 0 : M5.BtnB.wasClicked() ? 1 : M5.BtnC.wasClicked() ? 2 : -1;
+        if (b >= 0) {
             haptic();
-            gPage && gPage->isRoot() ? goTab(0) : back();
-        } else if (M5.BtnB.wasClicked()) {
-            haptic();
-            goTab(1);
-        } else if (M5.BtnC.wasClicked()) {
-            haptic();
-            goTab(2);
+            if (gPage && gPage->onButton(b)) {
+                // the page used it (e.g. B records a take on the Teach screen)
+            } else if (b == 0) {
+                gPage && gPage->isRoot() ? goTab(0) : back();
+            } else {
+                goTab(b);
+            }
         }
     }
     if (now - gLastStatus > 1000) {

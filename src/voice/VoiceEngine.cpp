@@ -34,6 +34,9 @@ bool VoiceEngine::allocate(bool internalFirst) {
         recording_ = static_cast<int16_t*>(
             heap_caps_malloc(kRecordSamples * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     }
+    if (!features_) {  // internal RAM is short in the full Home Deck build
+        features_ = static_cast<uint8_t*>(heap_caps_malloc(tv::kFeatureSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    }
     return ready();
 }
 

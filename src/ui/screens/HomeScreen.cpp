@@ -40,7 +40,11 @@ public:
         lv_obj_t* header = box(root);
         lv_obj_set_size(header, kScreenW, 40);
         lv_obj_t* title = label(header, m.config->settings.room, fHeading(), kText);
+#if HD_VOICE
+        oneLine(title, 150);  // room for the Listen button
+#else
         oneLine(title, 190);
+#endif
         lv_obj_align(title, LV_ALIGN_LEFT_MID, kPad, 0);
 
         if (m.config->deviceCount == 0) {
@@ -57,6 +61,19 @@ public:
                 app().runScene("all-off");
             },
             LV_EVENT_CLICKED, nullptr);
+#if HD_VOICE
+        // Voice build: Listen, one tap from the dashboard.
+        lv_obj_t* mic = pill(header, HD_ICON_MIC, nullptr, 44, 30);
+        lv_obj_set_style_text_color(lv_obj_get_child(mic, 0), c(kLight), 0);
+        lv_obj_align_to(mic, allOff, LV_ALIGN_OUT_LEFT_MID, -6, 0);
+        lv_obj_add_event_cb(
+            mic,
+            [](lv_event_t*) {
+                haptic();
+                navigate(PageId::VoiceListen, 1);
+            },
+            LV_EVENT_CLICKED, nullptr);
+#endif
 
         lv_obj_t* grid = box(root);
         lv_obj_set_pos(grid, 0, 40);

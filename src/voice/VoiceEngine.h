@@ -32,7 +32,7 @@ public:
     // buffer (PSRAM). Call first thing at boot.
     bool allocate(bool internalFirst);
     bool scratchInternal() const { return scratchInternal_; }
-    bool ready() const { return scratch_ && recording_; }
+    bool ready() const { return scratch_ && recording_ && features_; }
 
     bool startMic();  // voice task
     // Records kRecordSamples; level() and progress() follow it. Blocks ~1.5 s.
@@ -52,7 +52,7 @@ private:
     int16_t* recording_ = nullptr;
     tv::EncoderScratch* scratch_ = nullptr;
     bool scratchInternal_ = false;
-    uint8_t features_[tv::kFeatureSize] = {};
+    uint8_t* features_ = nullptr;  // tv::kFeatureSize bytes, PSRAM
     std::atomic<uint16_t> level_{0};
     std::atomic<uint16_t> progress_{0};
     std::atomic<bool> recordingNow_{false};

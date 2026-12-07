@@ -11,6 +11,10 @@
 #include "ui/UiInternal.h"
 #include "version.h"
 
+#if HD_VOICE
+#include "voice/WordStore.h"
+#endif
+
 namespace hd {
 namespace ui {
 
@@ -26,6 +30,9 @@ Page* createPlugPage(int index);
 Page* createAddShellyPage();
 Page* createRemotePage(int index);
 Page* createAddRemotePage();
+#if HD_VOICE
+Page* createVoicePage(PageId id, int arg);  // voice/VoiceScreens.cpp
+#endif
 
 namespace {
 
@@ -231,6 +238,12 @@ public:
         snprintf(buf, sizeof(buf), "%u", m.config->deviceCount);
         lv_obj_t* devs = listRow(col, HD_ICON_HOUSE, kLight, "Devices", buf, true);
         lv_obj_add_event_cb(devs, [](lv_event_t*) { haptic(); navigate(PageId::Devices); }, LV_EVENT_CLICKED, nullptr);
+#if HD_VOICE
+        const int nWords = voice::words().count();
+        snprintf(buf, sizeof(buf), "%d word%s", nWords, nWords == 1 ? "" : "s");
+        lv_obj_t* voiceRow = listRow(col, HD_ICON_MIC, kLight, "Voice", buf, true);
+        lv_obj_add_event_cb(voiceRow, [](lv_event_t*) { haptic(); navigate(PageId::Voice); }, LV_EVENT_CLICKED, nullptr);
+#endif
 
         snprintf(buf, sizeof(buf), "%u%%", m.config->settings.displayBrightness);
         lv_obj_t* disp = listRow(col, HD_ICON_MONITOR, kFan, "Display", buf, true);
@@ -670,6 +683,19 @@ Page* createPage(PageId id, int arg) {
         case PageId::AddRemote: return createAddRemotePage();
         case PageId::Wifi: return new WifiPage();
         case PageId::WifiSetup: return createWifiSetupPage();
+#if HD_VOICE
+        case PageId::VoiceListen:
+        case PageId::Voice:
+        case PageId::VoiceWord:
+        case PageId::VoiceTeach:
+        case PageId::VoiceRename: return createVoicePage(id, arg);
+#else
+        case PageId::VoiceListen:
+        case PageId::Voice:
+        case PageId::VoiceWord:
+        case PageId::VoiceTeach:
+        case PageId::VoiceRename: break;  // voice build only
+#endif
     }
     return createHomePage();
 }

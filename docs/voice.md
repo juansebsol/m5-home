@@ -1,18 +1,16 @@
 # Home Deck Voice
 
-A separate, simplified firmware for the Home Deck Core2: tap **Listen**, say a word you taught it, and the device you tied to that word switches. It is the first real use of the tiny-voice engine (the repo next to this one): a 73 KB int8 model that learns any word from 8 recordings and recognises it on the Core2, with no cloud and no retraining.
+Home Deck with voice control: everything Home Deck does (Wi-Fi setup, Smart Life import, Shelly, IR remotes, scenes), plus a microphone button on the Home screen. Tap it, say a word you taught, and the device you tied to that word switches. It is the first real use of the tiny-voice engine (the repo next to this one): a 73 KB int8 model that learns any word from 8 recordings and recognises it on the Core2, with no cloud and no retraining.
 
-Home Deck itself is unchanged. The voice build is its own PlatformIO environment (`env:voice`, code in `src/voice/`) and reuses Home Deck's Wi-Fi, storage, Shelly and Tuya drivers, `DeviceManager`, theme and multi-tap keypad.
+It is the same code as Home Deck, built with `HD_VOICE=1` (`env:voice`). `env:home_deck` builds Home Deck without voice, exactly as before. The voice code is in `src/voice/`; Home Deck's own files only gain small `#if HD_VOICE` hooks.
 
 ## What it does
 
-The three tabs sit over the Core2's touch buttons **[A] [B] [C]**.
-
-| Screen | What you do |
+| Where | What you do |
 |---|---|
-| **[A] Listen** | Tap the microphone (or press A), then say a word within 1.5 s. The card shows what it heard and did, e.g. *Desk lamp › off · Heard "Lamp off" 0.91 · done in 180 ms*, or *Not sure* with the closest word and its score. |
-| **[B] Teach** | 1. Type a name on the keypad. 2. Pick one of the devices Home Deck saved (Shelly or Tuya/Smart Life). 3. Pick **Toggle**, **Turn on** or **Turn off**. 4. Say the word 8 times (tap the microphone or press B for each take). |
-| **[C] Words** | Every taught word and what it does. Open one to **Rename** it, **Teach again** (8 new takes, same word) or **Delete** it (tap the bin twice). |
+| **Home → mic button** (next to *All off*) | Opens **Listen** and starts listening: say a word within 1.5 s. The card shows what it heard and did, e.g. *Desk lamp › off · Heard "Lamp off" 0.91 · done in 180 ms*, or *Not sure* with the closest word and its score. Tap the mic (or press **B**) to listen again. |
+| **Settings → Voice** | Listen, every taught word and what it does, and **Teach a word**. Open a word to **Rename** it, **Teach again** (8 new takes, same word) or **Delete** it (tap the bin twice). |
+| **Teach a word** | 1. Type a name on the keypad. 2. Pick a Shelly or Tuya/Smart Life device. 3. Pick **Toggle**, **Turn on** or **Turn off**. 4. Say the word 8 times: tap the mic (or press **B**) for each take. |
 
 One word does one thing: "Lamp off" turns the desk lamp off. Two-step commands ("Fan" → "off") are not built yet.
 
@@ -28,40 +26,33 @@ The build needs the tiny-voice repo checked out next to this one (`../../61_tiny
 
 ```bash
 pio run -e voice                 # build
-pio run -e voice -t upload       # flash (replaces the firmware on the Core2)
+pio run -e voice -t upload       # flash
 pio device monitor -b 115200     # serial log, one [LISTEN] line per Listen
 ```
 
-To go back to the full Home Deck:
+Back to Home Deck without voice: `pio run -e home_deck -t upload`.
 
-```bash
-pio run -e home_deck -t upload
-```
-
-**Your devices, keys and Wi-Fi stay.** Both builds use the same partition table (`default_16MB.csv`), and flashing writes only the firmware, so the voice build reads what Home Deck saved: `config.json` on LittleFS, local keys and Wi-Fi in NVS. Taught words go to their own file (`/voice_words.bin`) next to `config.json`, so switching between the two builds keeps both. Restoring a full backup (`tools/backup/stack.py restore` or `restore-data`) puts back the flash as it was when the backup was taken, which removes words taught since.
-
-The voice build can't add devices or join Wi-Fi. Set those up in Home Deck first.
+**Your devices, keys and Wi-Fi stay.** Both builds use the same partition table (`default_16MB.csv`) and flashing writes only the firmware, so devices (`config.json`), local keys and Wi-Fi (NVS) carry over. Taught words go to their own file (`/voice_words.bin`) next to `config.json`, so switching builds keeps them. Restoring a full backup (`tools/backup/stack.py restore` or `restore-data`) puts back the flash as it was when the backup was taken, which removes words taught since.
 
 ## How it works
 
 ```
- Listen tapped ─► voice task: M5.Mic records 1.5 s at 16 kHz (PSRAM, overwritten next time)
-                  ─► loudest 1 s ─► log-Mel features ─► int8 encoder ─► 64-number fingerprint
-                ─► UI task: cosine similarity to every taught word
-                  accept the best only if score ≥ 0.787 AND it beats the runner-up by ≥ 0.06
-                ─► network task: DeviceManager.execute(SetPower / TogglePower)
-                ─► the device confirms ─► the card and the serial line show the round trip
+ Listen ─► voice task: M5.Mic records 1.5 s at 16 kHz (PSRAM, overwritten next time)
+           ─► loudest 1 s ─► log-Mel features ─► int8 encoder ─► 64-number fingerprint
+       ─► UI task: cosine similarity to every taught word
+           accept the best only if score ≥ 0.787 AND it beats the runner-up by ≥ 0.06
+       ─► Application::sendCommand(SetPower / TogglePower) ─► network task ─► DeviceManager
+       ─► the device confirms ─► the card and the serial line show the round trip
 ```
 
-- **Three tasks**, talking only through FreeRTOS queues, the same pattern as Home Deck's `Application`:
-  - UI task (core 1): touch, LVGL, the word list, every decision.
-  - Network task (core 0, priority 5): Wi-Fi, Tuya discovery, mDNS, device sessions.
-  - Voice task (core 0, priority 2): microphone and encoder.
-
-  Recording and encoding never block the screen, and the network task and Wi-Fi stack outrank the encoder.
+- **A third task.** Home Deck's two tasks are unchanged (UI on core 1, network on core 0, priority 5). The voice task (core 0, priority 2) owns the microphone and the encoder, so recording and encoding never block the screen, and the network task and Wi-Fi stack outrank it. It talks to the UI task through two FreeRTOS queues; screens hear about changes through an `EventKind::Voice` app event.
 - **The engine** is tiny-voice's C++ as is: `tv::loudestWindowStart`, `tv::logMelU8`, `tv::embed`, `tv::decide`, `tv::takeConsistency`, `tv::buildPrototype`. A word's fingerprint is the normalised mean of its 8 takes. The build uses `-O2 -ffp-contract=off` like tiny-voice, so the encoder stays bit-exact with its reference.
-- **Memory:** the encoder's 64,000-byte scratch lives in PSRAM. In internal RAM it is faster, but on the Core2 it left Wi-Fi unable to start (see [Measured](#measured)). `-DHD_VOICE_SCRATCH_INTERNAL=1` puts it back in internal RAM, for a build without Wi-Fi.
-- **Microphone:** the Core2's PDM mic shares I2S with the speaker. Home Deck never starts the speaker, and the voice build only adds the mic (`board().begin(true)`). M5Unified 0.3.0 processes the mic samples the same way as 0.2.29, the version tiny-voice was measured with (same gain, DC filter and decimation).
+- **Memory.** Internal RAM is the tight resource (see [Measured](#measured)):
+  - The encoder's 64,000-byte scratch lives in PSRAM. In internal RAM it is faster, but it left Wi-Fi unable to start.
+  - The recording, features and event buffers are in PSRAM too.
+  - The voice task stack is 4.5 KB; its measured peak is 2.5 KB.
+  - The voice build uses 2 × 20-line display draw buffers instead of Home Deck's 2 × 40 (`HD_DRAW_LINES=20`). That gives back 25,600 B, enough for the voice task, the microphone and tiny-voice's own 13.3 KB of buffers.
+- **Microphone:** the Core2's PDM mic shares I2S with the speaker. Home Deck never starts the speaker; the voice build only adds the mic (`board().begin(true)`). M5Unified 0.3.0 processes mic samples the same way as 0.2.29, the version tiny-voice was measured with (same gain, DC filter and decimation).
 - **Storage:** `/voice_words.bin` holds each word's ID (`word_001`…, never reused), name, device ID, action, takes and fingerprint (64 float32). It is versioned and checksummed, and records which voice model made the fingerprints. A damaged file, or one from another model, is set aside as `/voice_words.bad` rather than half-loaded. Up to 64 words. **No audio is ever stored or sent.**
 
 ## Serial
@@ -83,30 +74,34 @@ Every Listen prints one line once its outcome is final:
 | `ui_gap_ms` | Longest pause of the UI loop while recording and encoding (shows whether the screen froze) |
 | `wifi` | Whether Wi-Fi was up when the outcome was printed |
 
-Commands (115200 baud, one per line):
+Home Deck's USB protocol (JSON, see the README) works as before. The voice build adds plain-text commands:
 
 | Command | What it does |
 |---|---|
-| `listen` | Same as tapping Listen |
-| `words` / `devices` | Taught words, and Home Deck's devices with their state |
-| `mem` | Internal RAM free (and lowest ever, largest block), PSRAM free, where the encoder scratch is |
-| `bench` | Time per word on tiny-voice's synthetic 1 s clip, 10 runs, with Wi-Fi and the screen running |
-| `tap X Y`, `btn a\|b\|c`, `shot` | Touch and button injection and an `@HDIMG` screen dump, for UI work |
+| `listen` | Opens Listen and listens, same as the mic button |
+| `words` | Taught words, what they do, and the decision rule |
+| `mem` | Internal data RAM free (lowest ever, largest block), all internal RAM, PSRAM, where the encoder scratch is, the voice task's unused stack |
+| `bench` | Time per word on tiny-voice's synthetic 1 s clip, 10 runs, with Wi-Fi, the screen and devices running |
 
-The log also prints a `[MEMORY]` line at startup and another once Wi-Fi has been up for 15 s with the screen and every device session running.
+The log also prints a `[MEMORY]` line once Wi-Fi has been up for 15 s with the screen and every device session running.
 
 ## Measured
 
+On the Core2 (240 MHz), with Home Deck's 5 saved devices (2 Tuya lamps, a Tuya fan, a Shelly plug, an IR remote).
+
 | What | Result |
 |---|---|
-| Firmware size (`pio run -e voice`) | 2,074,159 bytes of flash (31.6% of the 6.25 MB app partition); 80,432 bytes of static RAM |
+| Firmware size (`pio run -e voice`) | 2,509,267 bytes of flash (38.3% of the 6.25 MB app partition); 106,248 bytes of static RAM. Home Deck without voice: 2,039,991 and 91,912 |
 | Host tests (`pio test -e native`) | 58 of 58 pass, 7 of them for the words file (round trip bit for bit, corruption, another model's file, IDs never reused, the 64-word limit, names ignoring case) |
-| Home Deck's setup after flashing | Kept: the voice build loaded Home Deck's 5 devices and its Wi-Fi from flash, and the 4 Shelly/Tuya ones came online (2 Tuya lamps, a Tuya fan, a Shelly plug; the IR remote is not offered) |
-| Encoder scratch in internal RAM | Doesn't fit with Wi-Fi: allocated first at boot, it left Wi-Fi unable to start (`wifi:create wifi task: failed to create task`) |
-| Memory with the scratch in PSRAM, Wi-Fi up, screen and 5 devices running | Internal data RAM free 30,028 B (lowest ever 20,204 B, largest block 26,612 B); all internal RAM including IRAM 60,592 B; PSRAM free 3,729,856 B |
-| Time per word (`bench`: 10 runs of tiny-voice's synthetic 1 s clip, 240 MHz, Wi-Fi connected, scratch in PSRAM) | **292.7 ms**: front end 48.7 ms + encoder 244.0 ms (fastest 283.8, slowest 312.0). tiny-voice measured 227 ms with the scratch in internal RAM and no Wi-Fi |
+| Home Deck's setup after flashing | Kept: devices, keys and Wi-Fi loaded from flash; the 4 Shelly/Tuya devices are offered for words (the IR remote is not) |
+| Encoder scratch in internal RAM | Doesn't fit with Wi-Fi (first, voice-only build): `wifi:create wifi task: failed to create task` |
+| First full build (2 × 40-line draw buffers, 8 KB voice stack, my buffers in internal RAM) | Internal data RAM free **928 B** (lowest ever 44 B) with Wi-Fi up; mDNS failed with `Cannot allocate memory` |
+| This build (2 × 20-line draw buffers, 4.5 KB voice stack, buffers in PSRAM), Wi-Fi, screen and devices running | Internal data RAM free **34,412 B** (lowest ever 26,048 B, largest block 30,708 B); all internal incl. IRAM 63,860 B; PSRAM free 3,727,116 B |
+| Voice task stack | Peak 2,476 B of 4,608 B, after `bench` (encoder + `printf`) |
+| Time per word (`bench`: 10 runs of tiny-voice's synthetic 1 s clip, Wi-Fi connected, scratch in PSRAM) | **295.5 ms**: front end 50.2 ms + encoder 245.3 ms (fastest 283.0, slowest 313.0). tiny-voice measured 227 ms with the scratch in internal RAM and no Wi-Fi |
+| Wi-Fi | No drop in 30 minutes of normal running (screen, 5 devices, voice task idle). The USB screen dump (`{"cmd":"ui.screenshot"}`, about 27 s of serial output) dropped Wi-Fi each time it ran, for 25-50 s (reason 200, missed beacons). Not yet checked whether Home Deck without voice does the same |
 
-**Not measured yet on the Core2:** a taught word switching a real device (with its score, margin and round trip), time per word on real speech through Listen, and `ui_gap_ms` during a Listen. None of these numbers should be assumed until a `[LISTEN]` line shows them.
+**Not measured yet on the Core2:** a taught word switching a real device (with its score, margin and round trip), time per word on real speech through Listen, and `ui_gap_ms` during a Listen. Also not tried with voice running: a Smart Life import (its TLS buffers are in PSRAM, but it hasn't been run in this build).
 
 ## Limits
 
@@ -115,3 +110,4 @@ The log also prints a `[MEMORY]` line at startup and another once Wi-Fi has been
 - **Push to talk only,** no wake word. One word, one action.
 - **Shelly and Tuya only.** IR remotes aren't offered yet.
 - **Similar words get confused** more as the list grows. tiny-voice measured closed-set accuracy of 93% at 10 words and 88% at 20 on its test data.
+- **Internal RAM is tight.** About 34 KB stays free with everything running. Adding more always-on features to the voice build needs measuring first.
