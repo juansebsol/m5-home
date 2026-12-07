@@ -116,3 +116,80 @@ void VoiceEngine::fillSynthetic() {
 
 }  // namespace voice
 }  // namespace hd
+
+namespace hd {
+namespace voice {
+
+// ---------------------------------------------------------------- always-on stream (wake word)
+
+namespace {
+constexpr int kChunk = 1600;     // 100 ms at 16 kHz
+constexpr int kRingChunks = 30;  // 3 s: the newest 1.5 s is always complete and not being written
+constexpr int kFrame = 320;      // 20 ms
+constexpr int kInFlight = 2;     // M5.Mic takes two requests at a time, back to back without gaps
+static_assert(kRecordSamples % kChunk == 0, "takeRecent copies whole chunks");
+}  // namespace
+
+bool VoiceEngine::queueChunk() {
+    int16_t* p = ring_ + (queued_ % kRingChunks) * kChunk;
+    if (!M5.Mic.record(p, kChunk, tv::kSampleRate)) return false;
+    ++queued_;
+    return true;
+}
+
+bool VoiceEngine::streamStart() {
+    if (!ring_) {
+        ring_ = static_cast<int16_t*>(
+            heap_caps_calloc(kRingChunks * kChunk, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!ring_) return false;
+    }
+    queued_ = done_ = 0;
+    streaming_ = true;
+    for (int i = 0; i < kInFlight; ++i) {
+        if (!queueChunk()) return false;
+    }
+    return true;
+}
+
+bool VoiceEngine::streamPoll(FrameFn fn, void* ctx) {
+    if (!streaming_) return false;
+    const uint32_t pending = uint32_t(M5.Mic.isRecording());
+    while (queued_ - done_ > pending) {
+        const int16_t* c = ring_ + (done_ % kRingChunks) * kChunk;
+        for (int f = 0; f < kChunk / kFrame; ++f) {
+            int peak = 0;
+            for (int i = f * kFrame; i < (f + 1) * kFrame; ++i) {
+                const int v = abs(int(c[i]));
+                if (v > peak) peak = v;
+            }
+            fn(peak / 32768.0f, ctx);
+        }
+        ++done_;
+    }
+    while (queued_ - done_ < uint32_t(kInFlight)) {
+        if (!queueChunk()) return false;
+    }
+    return true;
+}
+
+void VoiceEngine::streamStop() {
+    const uint32_t start = millis();
+    while (M5.Mic.isRecording() && millis() - start < 400) vTaskDelay(pdMS_TO_TICKS(5));
+    streaming_ = false;
+}
+
+void VoiceEngine::takeRecent() {
+    constexpr int kChunks = kRecordSamples / kChunk;  // 15
+    for (int i = 0; i < kChunks; ++i) {
+        int16_t* dst = recording_ + i * kChunk;
+        if (done_ < uint32_t(kChunks - i)) {  // the stream is younger than 1.5 s
+            memset(dst, 0, kChunk * sizeof(int16_t));
+            continue;
+        }
+        const uint32_t chunk = done_ - kChunks + i;
+        memcpy(dst, ring_ + (chunk % kRingChunks) * kChunk, kChunk * sizeof(int16_t));
+    }
+}
+
+}  // namespace voice
+}  // namespace hd

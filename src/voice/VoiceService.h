@@ -16,14 +16,30 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 
+#include <atomic>
+
 #include "app/AppMessages.h"
+#include "voice/VoiceActivity.h"
 #include "voice/VoiceEngine.h"
 #include "voice/WordCodec.h"
 
 namespace hd {
 namespace voice {
 
-enum class Capture : uint8_t { Listen, Take };
+// Also the index of an EventKind::Voice app event: what changed.
+enum class Capture : uint8_t { Listen, Take, Wake };
+
+// Hands-free, since it was last turned on (UI task).
+struct WakeStats {
+    uint32_t sinceMs = 0;   // when it started listening for the wake word
+    uint32_t checks = 0;    // speech bursts the model compared with the wake word
+    uint32_t wakes = 0;
+    uint64_t busyUs = 0;    // model time spent on those checks
+    float lastScore = 0;
+    char lastDecision[40] = {};
+    uint32_t lastMs = 0;
+    float busyPercent(uint32_t nowMs) const;  // of one CPU core
+};
 
 // The last Listen: what was heard and what was done.
 struct ListenOutcome {
@@ -74,6 +90,17 @@ public:
     const TakeResult& lastTake() const { return take_; }
 
     // Plain-text USB commands (listen, words, bench, mem, voice). True when handled.
+    // Hands-free: listens for the wake word when words() says it is on and one is taught.
+    void applyHandsFree();
+    bool listeningForWake() const { return handsFreeOn_; }
+    const WakeStats& wakeStats() const { return wake_; }
+    // Screens where a wake would get in the way (teaching, renaming) hold this; the microphone
+    // stream pauses meanwhile, so a take never waits for a wake check to finish.
+    void blockWake(bool block) {
+        wakeBlock_ += block ? 1 : -1;
+        streamWanted_ = handsFreeOn_ && wakeBlock_ <= 0;
+    }
+
     bool handleSerial(const char* line);
     void printMemory(const char* when);
 
@@ -84,11 +111,12 @@ private:
         uint32_t seq = 0;
     };
     struct VoiceEvent {
-        enum class Kind : uint8_t { Recorded, Embedded, Failed } kind = Kind::Failed;
+        enum class Kind : uint8_t { Recorded, Embedded, Failed, WakeCheck } kind = Kind::Failed;
         Capture capture = Capture::Listen;
         uint32_t seq = 0;
         float peak = 0;
         CaptureTiming timing;
+        uint32_t burstMs = 0;  // WakeCheck: how long the speech burst was
         float embedding[kDim] = {};
     };
 
@@ -101,6 +129,8 @@ private:
     void finishListen();
     void notify(Capture c);
     void printWords();
+    void decideWake(const VoiceEvent& e);
+    static void onFrame(float peak, void* ctx);
 
     QueueHandle_t requests_ = nullptr;
     QueueHandle_t events_ = nullptr;
@@ -115,6 +145,13 @@ private:
     uint32_t gapMs_ = 0;
     uint32_t wifiUpSinceMs_ = 0;
     bool memoryReported_ = false;
+    std::atomic<bool> streamWanted_{false};
+    VoiceActivity activity_;  // voice task
+    bool burst_ = false;      // voice task: a wake-word-sized burst just ended
+    int burstFrames_ = 0;
+    WakeStats wake_;          // UI task
+    int wakeBlock_ = 0;
+    bool handsFreeOn_ = false;  // UI task: on, and a wake word is taught
 };
 
 VoiceService& service();

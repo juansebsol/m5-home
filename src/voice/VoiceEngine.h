@@ -41,6 +41,18 @@ public:
     void embed(float* embedding, CaptureTiming& t);
     void fillSynthetic();  // deterministic noise + tone, for `bench`
 
+    // Always-on stream for the wake word (voice task). The microphone fills a 3 s ring in
+    // PSRAM 100 ms at a time; audio is overwritten as it goes round, never saved.
+    using FrameFn = void (*)(float peak, void* ctx);
+    bool streamStart();
+    // Takes every finished 100 ms chunk, calls fn with each 20 ms frame's peak (0..1), and keeps
+    // two chunks queued. False when the microphone stopped taking requests.
+    bool streamPoll(FrameFn fn, void* ctx);
+    void streamStop();  // waits for the queued chunks (at most ~200 ms)
+    bool streaming() const { return streaming_; }
+    // Copies the newest 1.5 s of the stream into the recording buffer, for embed().
+    void takeRecent();
+
     // Live meter for the UI task: 0..1000 (level: recent peak, progress: of 1.5 s).
     uint16_t level() const { return level_.load(); }
     uint16_t progress() const { return progress_.load(); }
@@ -48,6 +60,7 @@ public:
 
 private:
     float recentPeak(uint32_t elapsedMs) const;
+    bool queueChunk();
 
     int16_t* recording_ = nullptr;
     tv::EncoderScratch* scratch_ = nullptr;
@@ -56,6 +69,10 @@ private:
     std::atomic<uint16_t> level_{0};
     std::atomic<uint16_t> progress_{0};
     std::atomic<bool> recordingNow_{false};
+    int16_t* ring_ = nullptr;  // kRingChunks x kChunk samples, PSRAM
+    uint32_t queued_ = 0;     // chunks handed to the microphone
+    uint32_t done_ = 0;       // chunks finished and read
+    bool streaming_ = false;
 };
 
 VoiceEngine& engine();

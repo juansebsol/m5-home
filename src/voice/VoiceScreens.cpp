@@ -12,6 +12,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 
 #include "core/Log.h"
 #include "hardware/Board.h"
@@ -44,6 +45,15 @@ constexpr int kTakes = 8;  // tiny-voice: 3 / 5 / 8 takes accept the right word 
 constexpr float kMinTakeConsistency = 0.55f;    // tiny-voice's redo rule
 constexpr float kConfusableSimilarity = 0.85f;  // tiny-voice's "sounds like another word" rule
 bool gListenShowing = false;
+constexpr int kWakeArg = -2;  // VoiceTeach / VoiceRename argument: the wake word, not a command
+constexpr const char* kWakeId = "wake";
+constexpr const char* kDefaultWakeName = "Hey Deck";
+
+// A name another word (or the wake word) already has, ignoring case.
+bool nameInUse(const char* name, const char* exceptId, bool checkWake) {
+    if (words().list().nameTaken(name, exceptId)) return true;
+    return checkWake && words().hasWake() && !strcasecmp(words().wake().name, name);
+}
 
 // Devices a word can switch: Shelly or Tuya, with on/off.
 bool switchable(int i) {
@@ -245,6 +255,8 @@ private:
             lv_label_set_text(status_, "Thinking...");
         } else if (n == 0) {
             lv_label_set_text(status_, "Teach a word first: tap Words");
+        } else if (service().listeningForWake()) {
+            lv_label_set_text_fmt(status_, "Tap the mic, or say \"%s\" first", words().wake().name);
         } else {
             lv_label_set_text(status_, "Tap the mic (or B), then speak within 1.5 s");
         }
@@ -325,6 +337,7 @@ public:
         lv_obj_align(l, LV_ALIGN_RIGHT_MID, -kPad, 0);
 
         lv_obj_t* col = column(root, 46);
+        buildHandsFree(col);
         lv_obj_t* listen = row(col, HD_ICON_MIC, kLight, "Listen", "Say a word, its device switches", kMuted);
         lv_obj_add_event_cb(
             listen,
@@ -372,6 +385,218 @@ public:
         lv_obj_set_width(f, 288);
         lv_obj_set_style_text_line_space(f, 2, 0);
     }
+
+    void onEvent(const AppEvent& e) override {
+        if (e.kind == EventKind::Voice && Capture(e.index) == Capture::Wake && hfSub_) refreshHandsFree();
+    }
+
+private:
+    // Hands-free switch, and the wake word's row once one is taught.
+    void buildHandsFree(lv_obj_t* col) {
+        lv_obj_t* r = surface(col, 296, 50, 12);
+        lv_obj_t* ic = icon(r, HD_ICON_MIC, &hd_icons_20, kLight);
+        lv_obj_align(ic, LV_ALIGN_LEFT_MID, 12, 0);
+        lv_obj_t* t = label(r, "Hands-free", fBody(), kText);
+        lv_obj_align(t, LV_ALIGN_TOP_LEFT, 44, 7);
+        hfSub_ = label(r, "", fCaption(), kMuted);
+        oneLine(hfSub_, 180);
+        lv_obj_align(hfSub_, LV_ALIGN_BOTTOM_LEFT, 44, -7);
+        hfSwitch_ = lv_switch_create(r);
+        styleSwitch(hfSwitch_, kLight);
+        lv_obj_align(hfSwitch_, LV_ALIGN_RIGHT_MID, -12, 0);
+        lv_obj_add_event_cb(hfSwitch_, onSwitch, LV_EVENT_VALUE_CHANGED, this);
+        refreshHandsFree();
+
+        if (!words().hasWake()) return;
+        char sub[64];
+        snprintf(sub, sizeof(sub), "\"%s\" \xE2\x80\xA2 strictness %.2f", words().wake().name, words().wakeThreshold());
+        lv_obj_t* w = row(col, HD_ICON_AUDIO_LINES, kLight, "Wake word", sub, kText2);
+        lv_obj_add_event_cb(
+            w,
+            [](lv_event_t*) {
+                haptic();
+                lv_async_call([](void*) { navigate(PageId::VoiceWake); }, nullptr);
+            },
+            LV_EVENT_CLICKED, nullptr);
+    }
+
+    void refreshHandsFree() {
+        const bool on = service().listeningForWake();
+        lv_obj_set_state(hfSwitch_, LV_STATE_CHECKED, on);
+        char sub[64];
+        if (!words().hasWake()) {
+            snprintf(sub, sizeof(sub), "Teach a wake word to turn it on");
+        } else {
+            snprintf(sub, sizeof(sub), on ? "Say \"%s\", then a word" : "Off: tap the mic to listen",
+                     words().wake().name);
+        }
+        lv_label_set_text(hfSub_, sub);
+    }
+
+    static void onSwitch(lv_event_t* e) {
+        auto* p = static_cast<VoicePage*>(lv_event_get_user_data(e));
+        const bool on = lv_obj_has_state(p->hfSwitch_, LV_STATE_CHECKED);
+        haptic();
+        if (on && !words().hasWake()) {  // the first time: teach the wake word, which turns it on
+            lv_obj_remove_state(p->hfSwitch_, LV_STATE_CHECKED);
+            lv_async_call([](void*) { navigate(PageId::VoiceTeach, kWakeArg); }, nullptr);
+            return;
+        }
+        words().setHandsFree(on);
+        service().applyHandsFree();
+    }
+
+    lv_obj_t* hfSwitch_ = nullptr;
+    lv_obj_t* hfSub_ = nullptr;
+};
+
+// ================================================================ wake word
+
+class WakePage : public Page {
+public:
+    bool isRoot() const override { return false; }
+
+    void build(lv_obj_t* root) override {
+        header(root, "Wake word", backAsync, nullptr);
+        if (!words().hasWake()) {
+            lv_obj_t* l = label(root, "No wake word yet: Settings > Voice > Hands-free", fCaption(), kText2);
+            lv_obj_align(l, LV_ALIGN_TOP_MID, 0, 60);
+            return;
+        }
+        lv_obj_t* col = column(root, 46);
+        lv_obj_t* card = surface(col, 296, 56, 12);
+        char line[48];
+        snprintf(line, sizeof(line), "\"%s\"", words().wake().name);
+        lv_obj_t* l1 = label(card, line, fTitle(), kText);
+        oneLine(l1, 272);
+        lv_obj_align(l1, LV_ALIGN_TOP_LEFT, 12, 7);
+        status_ = label(card, "", fCaption(), kText2);
+        oneLine(status_, 272);
+        lv_obj_align(status_, LV_ALIGN_BOTTOM_LEFT, 12, -7);
+
+        lv_obj_t* strict = box(col);
+        lv_obj_set_size(strict, 296, 54);
+        lv_obj_t* st = label(strict, "Strictness", fBody(), kText);
+        lv_obj_align(st, LV_ALIGN_TOP_LEFT, 8, 2);
+        value_ = label(strict, "", fBody(), kLight);
+        lv_obj_align(value_, LV_ALIGN_TOP_RIGHT, -8, 2);
+        slider_ = lv_slider_create(strict);
+        styleSlider(slider_, kLight);
+        lv_obj_set_width(slider_, 264);
+        lv_obj_align(slider_, LV_ALIGN_BOTTOM_MID, 0, -8);
+        lv_slider_set_range(slider_, int32_t(voice::WordStore::kWakeMin * 100 + 0.5f),
+                            int32_t(voice::WordStore::kWakeMax * 100 + 0.5f));
+        lv_slider_set_value(slider_, int32_t(words().wakeThreshold() * 100 + 0.5f), LV_ANIM_OFF);
+        lv_obj_add_event_cb(slider_, onSlide, LV_EVENT_VALUE_CHANGED, this);
+        lv_obj_add_event_cb(slider_, onSlideDone, LV_EVENT_RELEASED, this);
+        showValue();
+        lv_obj_t* hint = label(col, "Higher: fewer accidental wakes, but say it more\nclearly. The score of each try shows below.",
+                               fCaption(), kMuted);
+        lv_obj_set_width(hint, 288);
+
+        stats_ = label(col, "", fCaption(), kText2);
+        lv_obj_set_width(stats_, 288);
+        lv_obj_set_style_text_line_space(stats_, 2, 0);
+
+        lv_obj_t* actions = box(col);
+        lv_obj_set_size(actions, 296, 40);
+        lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_column(actions, 6, 0);
+        lv_obj_t* again = pill(actions, HD_ICON_MIC, "Teach again", 124, 36);
+        lv_obj_add_event_cb(
+            again,
+            [](lv_event_t*) {
+                haptic();
+                lv_async_call([](void*) { navigate(PageId::VoiceTeach, kWakeArg); }, nullptr);
+            },
+            LV_EVENT_CLICKED, nullptr);
+        lv_obj_t* rename = pill(actions, HD_ICON_PENCIL, "Rename", 94, 36);
+        lv_obj_add_event_cb(
+            rename,
+            [](lv_event_t*) {
+                haptic();
+                lv_async_call([](void*) { navigate(PageId::VoiceRename, kWakeArg); }, nullptr);
+            },
+            LV_EVENT_CLICKED, nullptr);
+        del_ = pill(actions, HD_ICON_TRASH_2, nullptr, 66, 36);
+        lv_obj_add_event_cb(del_, onDelete, LV_EVENT_CLICKED, this);
+        refresh();
+    }
+
+    void onEvent(const AppEvent& e) override {
+        if (e.kind == EventKind::Voice && Capture(e.index) == Capture::Wake) refresh();
+    }
+
+    void tick(uint32_t now) override {
+        if (armedUntil_ && int32_t(now - armedUntil_) >= 0) {
+            armedUntil_ = 0;
+            lv_obj_set_style_bg_color(del_, c(kRaised), 0);
+            lv_label_set_text(lv_obj_get_child(del_, 1), "");
+        }
+        if (now - lastRefresh_ > 1000) refresh();
+    }
+
+private:
+    void showValue() { lv_label_set_text_fmt(value_, "%.2f", lv_slider_get_value(slider_) / 100.0f); }
+
+    static void onSlide(lv_event_t* e) { static_cast<WakePage*>(lv_event_get_user_data(e))->showValue(); }
+
+    static void onSlideDone(lv_event_t* e) {
+        auto* p = static_cast<WakePage*>(lv_event_get_user_data(e));
+        words().setWakeThreshold(lv_slider_get_value(p->slider_) / 100.0f);
+        HD_LOG("VOICE", "Wake strictness %.2f", words().wakeThreshold());
+        p->refresh();
+    }
+
+    void refresh() {
+        if (!status_) return;
+        lastRefresh_ = millis();
+        const bool on = service().listeningForWake();
+        lv_label_set_text(status_, on ? "Hands-free on: listening for it" : "Hands-free off (Settings > Voice)");
+        lv_obj_set_style_text_color(status_, c(on ? kSuccess : kText2), 0);
+        const voice::WakeStats& s = service().wakeStats();
+        if (!on) {
+            lv_label_set_text(stats_, "");
+            return;
+        }
+        char line[160];
+        int n = snprintf(line, sizeof(line), "Since on (%lu min): %u checks, %u wakes. Model busy %.1f%% of the time.",
+                         (unsigned long)((millis() - s.sinceMs) / 60000), unsigned(s.checks), unsigned(s.wakes),
+                         s.busyPercent(millis()));
+        if (s.checks && n > 0 && n < int(sizeof(line))) {
+            snprintf(line + n, sizeof(line) - n, "\nLast try: %.2f, %s.", s.lastScore, s.lastDecision);
+        }
+        lv_label_set_text(stats_, line);
+    }
+
+    static void onDelete(lv_event_t* e) {
+        auto* p = static_cast<WakePage*>(lv_event_get_user_data(e));
+        haptic();
+        if (!p->armedUntil_) {  // first tap arms, a second tap within 3 s deletes
+            p->armedUntil_ = millis() + 3000;
+            lv_obj_set_style_bg_color(p->del_, c(kError), 0);
+            if (lv_obj_get_child_count(p->del_) < 2) label(p->del_, "", fCaption(), kText);
+            lv_label_set_text(lv_obj_get_child(p->del_, 1), "Sure?");
+            return;
+        }
+        lv_async_call(
+            [](void*) {
+                words().clearWake();
+                words().setHandsFree(false);
+                service().applyHandsFree();
+                toast("Wake word deleted: hands-free off", true);
+                back();
+            },
+            nullptr);
+    }
+
+    lv_obj_t* status_ = nullptr;
+    lv_obj_t* value_ = nullptr;
+    lv_obj_t* slider_ = nullptr;
+    lv_obj_t* stats_ = nullptr;
+    lv_obj_t* del_ = nullptr;
+    uint32_t armedUntil_ = 0;
+    uint32_t lastRefresh_ = 0;
 };
 
 // ================================================================ one word
@@ -488,8 +713,11 @@ private:
 
 class RenamePage : public Page {
 public:
-    explicit RenamePage(int i) : idx_(i) {}
-    ~RenamePage() override { delete input_; }
+    explicit RenamePage(int i) : idx_(i) { service().blockWake(true); }
+    ~RenamePage() override {
+        delete input_;
+        service().blockWake(false);
+    }
     bool isRoot() const override { return false; }
     bool rebuildOnConfigChange() const override { return false; }
 
@@ -505,15 +733,31 @@ public:
         o.hint = "Only the label changes: the sound stays";
         input_ = new MultiTapInput();
         input_->create(root, 0, 48, o, onDone, this);
-        if (idx_ >= 0 && idx_ < words().count()) input_->setText(words().at(idx_).name);
+        if (idx_ == kWakeArg && words().hasWake()) {
+            input_->setText(words().wake().name);
+        } else if (idx_ >= 0 && idx_ < words().count()) {
+            input_->setText(words().at(idx_).name);
+        }
     }
 
 private:
     static void onDone(void* ctx) {
         auto* p = static_cast<RenamePage*>(ctx);
+        if (p->idx_ == kWakeArg && words().hasWake()) {
+            if (nameInUse(p->input_->text(), nullptr, false)) {
+                toast("A command already has this name", false);
+                return;
+            }
+            Word w = words().wake();
+            HD_LOG("VOICE", "Renamed the wake word \"%s\" to \"%s\"", w.name, p->input_->text());
+            copyStr(w.name, p->input_->text());
+            words().setWake(w);
+            lv_async_call([](void*) { back(); }, nullptr);
+            return;
+        }
         if (p->idx_ < 0 || p->idx_ >= words().count()) return;
         Word& w = words().edit().words[p->idx_];
-        if (words().list().nameTaken(p->input_->text(), w.id)) {
+        if (nameInUse(p->input_->text(), w.id, true)) {
             toast("Another word already has this name", false);
             return;
         }
@@ -531,14 +775,29 @@ private:
 
 class TeachPage : public MeterPage {
 public:
-    explicit TeachPage(int wordIndex) : again_(wordIndex) {}
-    ~TeachPage() override { delete input_; }
+    // arg: a command's index to teach it again, -1 for a new command, kWakeArg for the wake word.
+    explicit TeachPage(int arg) : again_(arg >= 0 ? arg : -1), wakeMode_(arg == kWakeArg) { service().blockWake(true); }
+    ~TeachPage() override {
+        delete input_;
+        service().blockWake(false);
+    }
     bool isRoot() const override { return false; }
     bool rebuildOnConfigChange() const override { return false; }
 
     void build(lv_obj_t* root) override {
         root_ = root;
         startMeter();
+        if (wakeMode_) {
+            if (words().hasWake()) {  // teaching the wake word again: same name, new takes
+                copyStr(name_, words().wake().name);
+                rewake_ = true;
+                showTakes();
+            } else {
+                copyStr(name_, kDefaultWakeName);
+                showName();
+            }
+            return;
+        }
         if (again_ >= 0 && again_ < words().count()) {
             const Word& w = words().at(again_);
             copyStr(id_, w.id);
@@ -602,8 +861,10 @@ private:
             case Stage::Takes:
             case Stage::Similar:
                 if (k_ > 0) toast("Takes discarded", false);
-                if (again_ >= 0) {
+                if (again_ >= 0 || rewake_) {
                     back();
+                } else if (wakeMode_) {
+                    showName();
                 } else {
                     showAction();
                 }
@@ -621,11 +882,11 @@ private:
         lv_obj_set_pos(b, 4, 2);
         lv_obj_add_event_cb(b, onBack, LV_EVENT_CLICKED, this);
         MultiTapInput::Options o;
-        o.placeholder = "Name, e.g. Lamp off";
+        o.placeholder = wakeMode_ ? "Wake word, e.g. Hey Deck" : "Name, e.g. Lamp off";
         o.action = "Next";
         o.minLength = 1;
         o.maxLength = kWordNameLen - 1;
-        o.hint = "Step 1 of 3: name the word";
+        o.hint = wakeMode_ ? "Wake word: name it, then say it 8 times" : "Step 1 of 3: name the word";
         input_ = new MultiTapInput();
         input_->create(root_, 0, 48, o, onNameDone, this);
         if (name_[0]) input_->setText(name_);
@@ -633,12 +894,16 @@ private:
 
     static void onNameDone(void* ctx) {
         auto* p = static_cast<TeachPage*>(ctx);
-        if (words().list().nameTaken(p->input_->text())) {
+        if (nameInUse(p->input_->text(), nullptr, !p->wakeMode_)) {
             toast("Another word already has this name", false);
             return;
         }
         copyStr(p->name_, p->input_->text());
-        lv_async_call([](void* u) { static_cast<TeachPage*>(u)->showDevices(); }, p);
+        if (p->wakeMode_) {
+            lv_async_call([](void* u) { static_cast<TeachPage*>(u)->showTakes(); }, p);
+        } else {
+            lv_async_call([](void* u) { static_cast<TeachPage*>(u)->showDevices(); }, p);
+        }
     }
 
     // ------------------------------------------------------------ 2. device
@@ -726,8 +991,12 @@ private:
         snprintf(title, sizeof(title), "Say \"%s\"", name_);
         header(root_, title, onBack, this);
         char sub[64];
-        const char* dev = deviceName(deviceId_);
-        actionText(sub, sizeof(sub), dev ? dev : "(device removed)", action_);
+        if (wakeMode_) {
+            snprintf(sub, sizeof(sub), "Wake word: say it, then a command");
+        } else {
+            const char* dev = deviceName(deviceId_);
+            actionText(sub, sizeof(sub), dev ? dev : "(device removed)", action_);
+        }
         lv_obj_t* s = label(root_, sub, fCaption(), kText2);
         oneLine(s, 264);
         lv_obj_align(s, LV_ALIGN_TOP_LEFT, 48, 36);
@@ -812,9 +1081,17 @@ private:
         }
         tv::buildPrototype(takes_, kTakes, prototype_);
         float sim = 0;
-        const int close = words().closest(prototype_, sim, id_[0] ? id_ : nullptr);
-        if (close >= 0 && sim >= kConfusableSimilarity) {
-            showSimilar(close, sim);
+        const int close = words().closest(prototype_, sim, (!wakeMode_ && id_[0]) ? id_ : nullptr);
+        const char* closeName = close >= 0 ? words().at(close).name : nullptr;
+        if (!wakeMode_ && words().hasWake()) {  // a command must not sound like the wake word either
+            const float w = tv::dot(prototype_, words().wake().prototype);
+            if (!closeName || w > sim) {
+                sim = w;
+                closeName = words().wake().name;
+            }
+        }
+        if (closeName && sim >= kConfusableSimilarity) {
+            showSimilar(closeName, sim);
         } else {
             save();
         }
@@ -837,7 +1114,7 @@ private:
 
     // ------------------------------------------------------------ 5. checks + save
 
-    void showSimilar(int other, float sim) {
+    void showSimilar(const char* other, float sim) {
         stage_ = Stage::Similar;
         clearRoot();
         header(root_, "Sounds like another word", onBack, this);
@@ -845,7 +1122,7 @@ private:
         char line[192];
         snprintf(line, sizeof(line),
                  "\"%s\" sounds like \"%s\" (similarity %.2f).\nThey may get mixed up: Listen will often\nanswer \"Not sure\". A more different word works better.",
-                 name_, words().at(other).name, sim);
+                 name_, other, sim);
         lv_obj_t* l = label(col, line, fCaption(), kText2);
         lv_obj_set_width(l, 288);
         lv_obj_set_style_text_line_space(l, 3, 0);
@@ -869,10 +1146,24 @@ private:
                 lv_async_call([](void* u) { static_cast<TeachPage*>(u)->showTakes(); }, lv_event_get_user_data(e));
             },
             LV_EVENT_CLICKED, this);
-        HD_LOG("TEACH", "\"%s\" is close to \"%s\" (%.2f)", name_, words().at(other).name, sim);
+        HD_LOG("TEACH", "\"%s\" is close to \"%s\" (%.2f)", name_, other, sim);
     }
 
     void save() {
+        if (wakeMode_) {
+            Word w;
+            copyStr(w.id, kWakeId);
+            copyStr(w.name, name_);
+            copyStr(w.deviceId, kWakeId);  // the file format wants one; the wake word switches nothing
+            w.takes = kTakes;
+            memcpy(w.prototype, prototype_, sizeof(prototype_));
+            if (!words().setWake(w)) toast("Couldn't save to flash", false);
+            words().setHandsFree(true);
+            service().applyHandsFree();
+            HD_LOG("TEACH", "Saved the wake word \"%s\"; hands-free on", name_);
+            showSaved();
+            return;
+        }
         Word w;
         WordList& list = words().edit();
         if (id_[0]) {
@@ -908,11 +1199,15 @@ private:
         lv_obj_t* circle = iconCircle(col, 56, HD_ICON_CHECK, &hd_icons_32);
         lv_obj_set_style_text_color(lv_obj_get_child(circle, 0), c(kSuccess), 0);
         char line[64];
-        snprintf(line, sizeof(line), "Saved \"%s\"", name_);
+        snprintf(line, sizeof(line), wakeMode_ ? "Wake word \"%s\" saved" : "Saved \"%s\"", name_);
         label(col, line, fTitle(), kText);
         char act[64];
         const char* dev = deviceName(deviceId_);
-        actionText(act, sizeof(act), dev ? dev : deviceId_, action_);
+        if (wakeMode_) {
+            snprintf(act, sizeof(act), "Hands-free is on: say it, then a word");
+        } else {
+            actionText(act, sizeof(act), dev ? dev : deviceId_, action_);
+        }
         label(col, act, fCaption(), kText2);
         lv_obj_t* r = box(col);
         lv_obj_set_size(r, 296, 40);
@@ -920,6 +1215,18 @@ private:
         lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(r, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_column(r, 8, 0);
+        if (wakeMode_) {
+            lv_obj_t* done = pill(r, HD_ICON_CHECK, "Done", 120, 36);
+            lv_obj_add_event_cb(
+                done,
+                [](lv_event_t*) {
+                    haptic();
+                    lv_async_call([](void*) { back(); }, nullptr);
+                },
+                LV_EVENT_CLICKED, nullptr);
+            board().haptic(Haptic::Success);
+            return;
+        }
         lv_obj_t* tryIt = pill(r, HD_ICON_MIC, "Try it", 120, 36);
         lv_obj_add_event_cb(
             tryIt,
@@ -947,6 +1254,8 @@ private:
     lv_obj_t* status_ = nullptr;
     Stage stage_ = Stage::Name;
     int again_ = -1;  // teaching an existing word again: its index
+    bool wakeMode_ = false;  // teaching the wake word
+    bool rewake_ = false;    // ... again, so no name step
     bool visitedAction_ = false;
     char id_[kWordIdLen] = {};
     char name_[kWordNameLen] = {};
@@ -965,6 +1274,7 @@ Page* createVoicePage(PageId id, int arg) {
         case PageId::VoiceWord: return new WordPage(arg);
         case PageId::VoiceTeach: return new TeachPage(arg);
         case PageId::VoiceRename: return new RenamePage(arg);
+        case PageId::VoiceWake: return new WakePage();
         default: return new ListenPage(arg == 1);
     }
 }

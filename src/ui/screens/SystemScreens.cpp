@@ -688,13 +688,15 @@ Page* createPage(PageId id, int arg) {
         case PageId::Voice:
         case PageId::VoiceWord:
         case PageId::VoiceTeach:
-        case PageId::VoiceRename: return createVoicePage(id, arg);
+        case PageId::VoiceRename:
+        case PageId::VoiceWake: return createVoicePage(id, arg);
 #else
         case PageId::VoiceListen:
         case PageId::Voice:
         case PageId::VoiceWord:
         case PageId::VoiceTeach:
-        case PageId::VoiceRename: break;  // voice build only
+        case PageId::VoiceRename:
+        case PageId::VoiceWake: break;  // voice build only
 #endif
     }
     return createHomePage();

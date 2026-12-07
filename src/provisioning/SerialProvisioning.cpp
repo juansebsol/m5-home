@@ -159,12 +159,12 @@ void SerialProvisioning::handleLine(char* line) {
                "device.remove, device.list, device.command, scene.run, config.get, config.import, settings.set, "
                "reboot, reset\"}\n");
 #if HD_VOICE
-        printf("@HD {\"ok\":true,\"voice\":\"plain-text commands: listen, words, bench, mem\"}\n");
+        printf("@HD {\"ok\":true,\"voice\":\"plain-text commands: listen, words, wake, bench, mem\"}\n");
 #endif
         return;
     }
 #if HD_VOICE
-    if (*line != '{' && voice::service().handleSerial(line)) return;  // listen, words, bench, mem
+    if (*line != '{' && voice::service().handleSerial(line)) return;  // listen, words, wake, bench, mem
 #endif
     if (*line != '{') {
         replyError(nullptr, "expected a JSON object");

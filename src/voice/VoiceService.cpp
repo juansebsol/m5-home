@@ -53,6 +53,7 @@ void VoiceService::begin() {
            unsigned(sizeof(tv::EncoderScratch)),
            !engine().ready() ? "nowhere (out of memory)" : engine().scratchInternal() ? "internal RAM" : "PSRAM");
     words().begin();
+    applyHandsFree();
     requests_ = xQueueCreate(2, sizeof(VoiceRequest));
     events_ = xQueueCreate(4, sizeof(VoiceEvent));
     // Event buffers in PSRAM (internal RAM is short in the full Home Deck build).
@@ -139,6 +140,10 @@ void VoiceService::loop(uint32_t now) {
 }
 
 void VoiceService::apply(const VoiceEvent& e) {
+    if (e.kind == VoiceEvent::Kind::WakeCheck) {
+        decideWake(e);
+        return;
+    }
     if (e.seq != seq_) return;
     if (e.kind != VoiceEvent::Kind::Recorded) active_ = false;
     if (e.capture == Capture::Take) {
@@ -307,8 +312,16 @@ bool VoiceService::handleSerial(const char* line) {
         if (xQueueSend(requests_, &r, 0) != pdTRUE) printf("[BENCH] busy, try again\n");
     } else if (!strcmp(word, "mem")) {
         printMemory("now");
+    } else if (!strcmp(word, "wake")) {
+        const WakeStats& s = wake_;
+        printf("[WAKE] hands-free %s, wake word %s%s%s, strictness %.2f; since on: %u checks, %u wakes, model busy "
+               "%.1f%% of one core over %lu s\n",
+               listeningForWake() ? "listening" : "off", words().hasWake() ? "\"" : "",
+               words().hasWake() ? words().wake().name : "not taught", words().hasWake() ? "\"" : "",
+               words().wakeThreshold(), unsigned(s.checks), unsigned(s.wakes), s.busyPercent(millis()),
+               (unsigned long)(s.sinceMs ? (millis() - s.sinceMs) / 1000 : 0));
     } else if (!strcmp(word, "voice")) {
-        printf("voice commands (plain text): listen | words | bench | mem. Screens: {\"cmd\":\"ui.screenshot\"}, "
+        printf("voice commands (plain text): listen | words | wake | bench | mem. Screens: {\"cmd\":\"ui.screenshot\"}, "
                "{\"cmd\":\"ui.tap\",\"x\":160,\"y\":120}\n");
     } else {
         return false;
@@ -320,12 +333,53 @@ bool VoiceService::handleSerial(const char* line) {
 
 void VoiceService::taskEntry(void* arg) { static_cast<VoiceService*>(arg)->taskLoop(); }
 
+void VoiceService::onFrame(float peak, void* ctx) {
+    auto* s = static_cast<VoiceService*>(ctx);
+    if (s->activity_.push(peak)) {
+        s->burst_ = true;
+        s->burstFrames_ = s->activity_.burstFrames();
+    }
+}
+
 void VoiceService::taskLoop() {
     engine().startMic();
     VoiceEvent& ev = *tx_;
     for (;;) {
+        const bool wantStream = streamWanted_.load();
         VoiceRequest r;
-        if (xQueueReceive(requests_, &r, portMAX_DELAY) != pdTRUE) continue;
+        if (xQueueReceive(requests_, &r, pdMS_TO_TICKS(wantStream ? 20 : 200)) != pdTRUE) {
+            // Nothing asked for: hands-free listens for the wake word in the meantime.
+            if (!wantStream) {
+                if (engine().streaming()) engine().streamStop();
+                continue;
+            }
+            if (!engine().streaming()) {
+                activity_.reset();
+                if (!engine().ready() || !engine().streamStart()) {
+                    engine().streamStop();
+                    vTaskDelay(pdMS_TO_TICKS(1000));
+                    continue;
+                }
+            }
+            burst_ = false;
+            if (!engine().streamPoll(onFrame, this)) {
+                engine().streamStop();
+                continue;
+            }
+            if (!burst_) continue;
+            // A wake-word-sized burst just ended; the newest 1.5 s holds it. Same steps as Listen.
+            ev = VoiceEvent();
+            ev.kind = VoiceEvent::Kind::WakeCheck;
+            ev.capture = Capture::Wake;
+            ev.burstMs = uint32_t(burstFrames_) * 20;
+            engine().takeRecent();
+            ev.peak = engine().peak();
+            engine().embed(ev.embedding, ev.timing);
+            activity_.reset();  // what was heard while encoding isn't continuous with the rest
+            xQueueSend(events_, &ev, pdMS_TO_TICKS(50));
+            continue;
+        }
+        if (engine().streaming()) engine().streamStop();  // a Listen or a take needs the microphone
         if (r.op == VoiceRequest::Op::Bench) {
             bench();
             continue;
@@ -372,6 +426,77 @@ void VoiceService::bench() {
            kRuns, unsigned(getCpuFrequencyMhz()), WiFi.isConnected() ? "connected" : "not connected",
            fe / 1000.0f / kRuns, en / 1000.0f / kRuns, (fe + en) / 1000.0f / kRuns, best / 1000.0f, worst / 1000.0f,
            engine().scratchInternal() ? "internal RAM" : "PSRAM");
+}
+
+}  // namespace voice
+}  // namespace hd
+
+namespace hd {
+namespace voice {
+
+// ---------------------------------------------------------------- hands-free (UI task)
+
+float WakeStats::busyPercent(uint32_t nowMs) const {
+    const uint32_t elapsed = nowMs - sinceMs;
+    return elapsed ? float(busyUs) / (float(elapsed) * 1000.0f) * 100.0f : 0.0f;
+}
+
+void VoiceService::applyHandsFree() {
+    const bool on = words().handsFree() && words().hasWake();
+    if (on && !handsFreeOn_) {
+        wake_ = WakeStats();
+        wake_.sinceMs = millis();
+    }
+    handsFreeOn_ = on;
+    streamWanted_ = on && wakeBlock_ <= 0;
+    notify(Capture::Wake);
+}
+
+// A speech burst's fingerprint: wake only if it matches the wake word at the chosen strictness,
+// and sounds more like the wake word than like any command (by tiny-voice's margin).
+void VoiceService::decideWake(const VoiceEvent& e) {
+    if (!handsFreeOn_ || !words().hasWake()) return;
+    const uint32_t now = millis();
+    WakeStats& s = wake_;
+    ++s.checks;
+    s.busyUs += e.timing.frontendUs + e.timing.encoderUs;
+    const float score = tv::dot(e.embedding, words().wake().prototype);
+    int best = -1;
+    float bestScore = -2.0f;
+    for (int i = 0; i < words().count(); ++i) {
+        const float c = tv::dot(e.embedding, words().at(i).prototype);
+        if (c > bestScore) {
+            bestScore = c;
+            best = i;
+        }
+    }
+    const float needs = words().wakeThreshold();
+    bool woke = false;
+    if (score < needs) {
+        copyStr(s.lastDecision, "ignored");
+    } else if (best >= 0 && score - bestScore < words().margin()) {
+        copyStr(s.lastDecision, "ignored: sounds like a command");
+    } else if (active_ || wakeBlock_ > 0) {
+        copyStr(s.lastDecision, "ignored: busy");
+    } else {
+        copyStr(s.lastDecision, "woke");
+        woke = true;
+        ++s.wakes;
+    }
+    s.lastScore = score;
+    s.lastMs = now;
+    printf("[WAKE] score=%.3f needs=%.2f closest_command=\"%s\" %.3f decision=%s | burst_ms=%u peak=%.3f "
+           "frontend_ms=%.1f encoder_ms=%.1f checks=%u wakes=%u model_busy=%.1f%%\n",
+           score, needs, best >= 0 ? words().at(best).name : "", best >= 0 ? bestScore : 0.0f, s.lastDecision,
+           unsigned(e.burstMs), e.peak, e.timing.frontendUs / 1000.0f, e.timing.encoderUs / 1000.0f,
+           unsigned(s.checks), unsigned(s.wakes), s.busyPercent(now));
+    notify(Capture::Wake);
+    if (!woke) return;
+    board().activity(now);  // wakes the screen too
+    board().haptic(Haptic::Success);
+    board().led(LedSignal::Success);
+    ui::showVoiceListen();
+    listen();
 }
 
 }  // namespace voice

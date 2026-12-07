@@ -32,9 +32,28 @@ public:
     float threshold() const { return tv::kDefaultThreshold; }
     float margin() const { return tv::kDefaultMargin; }
 
+    // Hands-free: the wake word (its own file, /voice_wake.bin, so builds without hands-free
+    // never see it) and the settings in /voice_settings.json.
+    bool hasWake() const { return hasWake_; }
+    const Word& wake() const { return wake_; }
+    bool setWake(const Word& w);
+    bool clearWake();
+    bool handsFree() const { return handsFree_; }
+    bool setHandsFree(bool on);
+    float wakeThreshold() const { return wakeThreshold_; }
+    bool setWakeThreshold(float t);
+    static constexpr float kWakeMin = 0.80f, kWakeMax = 0.95f, kWakeDefault = 0.85f;
+
 private:
     WordList* list_ = nullptr;
     WordsLoad load_ = WordsLoad::Empty;
+    Word wake_;
+    bool hasWake_ = false;
+    bool handsFree_ = false;
+    float wakeThreshold_ = kWakeDefault;
+    bool saveSettings();
+    bool saveWake();
+    void loadHandsFree();
 };
 
 WordStore& words();

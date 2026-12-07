@@ -13,6 +13,10 @@
 #include "ui/Ui.h"
 #include "ui/UiInternal.h"
 
+#if HD_VOICE
+#include "voice/VoiceService.h"
+#endif
+
 namespace hd {
 namespace ui {
 
@@ -30,6 +34,9 @@ lv_indev_t* gTouch = nullptr;
 lv_obj_t* gStatusBar = nullptr;
 lv_obj_t* gStatusTitle = nullptr;
 lv_obj_t* gWifiIcon = nullptr;
+#if HD_VOICE
+lv_obj_t* gVoiceIcon = nullptr;  // hands-free is listening for the wake word
+#endif
 lv_obj_t* gBatteryIcon = nullptr;
 lv_obj_t* gBatteryText = nullptr;
 lv_obj_t* gNavBar = nullptr;
@@ -122,6 +129,10 @@ void buildStatusBar(lv_obj_t* scr) {
     lv_obj_align_to(gBatteryIcon, gBatteryText, LV_ALIGN_OUT_LEFT_MID, -4, 0);
     gWifiIcon = icon(gStatusBar, HD_ICON_WIFI_OFF, &hd_icons_16, kMuted);
     lv_obj_align_to(gWifiIcon, gBatteryIcon, LV_ALIGN_OUT_LEFT_MID, -8, 0);
+#if HD_VOICE
+    gVoiceIcon = icon(gStatusBar, HD_ICON_MIC, &hd_icons_16, kLight);
+    lv_obj_add_flag(gVoiceIcon, LV_OBJ_FLAG_HIDDEN);
+#endif
 }
 
 void updateStatusBar() {
@@ -145,6 +156,10 @@ void updateStatusBar() {
     lv_obj_align(gBatteryText, LV_ALIGN_RIGHT_MID, -kPad, 1);
     lv_obj_align_to(gBatteryIcon, gBatteryText, LV_ALIGN_OUT_LEFT_MID, lvl >= 0 ? -4 : 0, 0);
     lv_obj_align_to(gWifiIcon, gBatteryIcon, LV_ALIGN_OUT_LEFT_MID, -8, 0);
+#if HD_VOICE
+    lv_obj_set_flag(gVoiceIcon, LV_OBJ_FLAG_HIDDEN, !voice::service().listeningForWake());
+    lv_obj_align_to(gVoiceIcon, gWifiIcon, LV_ALIGN_OUT_LEFT_MID, -8, 0);
+#endif
 }
 
 const char* kTabGlyphs[3] = {HD_ICON_HOUSE, HD_ICON_LAYERS, HD_ICON_SETTINGS};
