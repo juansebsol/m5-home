@@ -24,7 +24,7 @@ Board& board() {
     return b;
 }
 
-void Board::begin() {
+void Board::begin(bool withMic) {
     Serial.setRxBufferSize(4096);
     Serial.begin(115200);
 
@@ -32,7 +32,7 @@ void Board::begin() {
     cfg.serial_baudrate = 0;  // started above with a larger RX buffer
     cfg.clear_display = true;
     cfg.output_power = true;
-    cfg.internal_mic = false;  // unused in this release; available for future features
+    cfg.internal_mic = withMic;  // Home Deck: off. Home Deck Voice: on (the speaker stays off: they share I2S)
     cfg.internal_spk = false;
     cfg.internal_imu = true;
     cfg.internal_rtc = true;

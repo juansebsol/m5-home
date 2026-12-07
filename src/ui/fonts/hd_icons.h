@@ -78,3 +78,6 @@ LV_FONT_DECLARE(hd_icons_48)
 #define HD_ICON_CIRCLE_DOT           "\xEE\x8D\x85"
 #define HD_ICON_MENU                 "\xEE\x84\x95"
 #define HD_ICON_UNDO_2               "\xEE\x8A\xA1"
+#define HD_ICON_MIC                  "\xEE\x84\x98"
+#define HD_ICON_MIC_OFF              "\xEE\x84\x99"
+#define HD_ICON_AUDIO_LINES          "\xEE\x95\x9A"

@@ -111,6 +111,15 @@ Not supported yet: protocol 3.5, newer bulbs that use DPS 20–24, and Zigbee/Bl
 
 To map a new device, watch its datapoints while you change it in Smart Life (`homedeck.py monitor`), then add a preset in `src/profiles/Profiles.cpp` (`productPreset`). Only map datapoints you've seen change.
 
+## Home Deck Voice
+
+A second, separate firmware for the same Core2: teach it a word, say it, and the device tied to that word switches. Recognition runs on the Core2 with the tiny-voice engine (its own repo, checked out next to this one); no cloud. It uses the devices and Wi-Fi Home Deck saved. Details, serial output and measurements: [docs/voice.md](docs/voice.md).
+
+```bash
+pio run -e voice -t upload       # Home Deck Voice
+pio run -e home_deck -t upload   # back to Home Deck (devices, Wi-Fi and taught words are kept)
+```
+
 ## Development
 
 ### Layout
@@ -129,6 +138,7 @@ src/
   provisioning/   USB serial JSON protocol
   hardware/       M5Unified: display, power, haptics, LED bar, RTC
   ui/             LVGL 9 screens, theme, multi-tap keypad, Lucide icon fonts
+  voice/          Home Deck Voice (separate build, env:voice): microphone, tiny-voice engine, taught words, its screens
 test/native/      host unit tests
 tools/            discovery listener, test-vector generator, USB tool, font builder, backup/restore
 ```

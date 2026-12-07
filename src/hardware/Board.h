@@ -13,7 +13,8 @@ enum class LedSignal : uint8_t { Off, Success, Failure, Setup };
 
 class Board {
 public:
-    void begin();
+    // withMic: also set up the built-in microphone (Home Deck Voice). Home Deck leaves it off.
+    void begin(bool withMic = false);
     void loop(uint32_t nowMs);
 
     // Display
