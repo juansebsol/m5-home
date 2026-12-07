@@ -20,6 +20,17 @@ Teaching uses tiny-voice's checks:
 - **Odd take out:** after 8 takes, each take is compared with the average of the other 7. If the worst one scores under 0.55 (a cough, a different word, starting late), it is recorded again.
 - **Sounds like another word:** if the new word's fingerprint is 0.85 or more similar to an existing word, the Core2 warns you before saving, because Listen would often answer "Not sure" between them.
 
+## Hands-free (wake word)
+
+Off by default. **Settings → Voice → Hands-free** turns it on; the first time, it asks you to teach a wake word (the name starts as "Hey Deck", then 8 takes, the same checks as a command). Then say the wake word, wait for the buzz, and say a command: the Core2 opens Listen as if you had tapped the mic. A mic icon in the status bar shows it is listening for the wake word.
+
+- **What runs all the time:** the microphone streams into a 3 s ring in PSRAM (overwritten as it goes, never saved), and a loudness check looks at every 20 ms. Only a burst of speech 0.24–1.2 s long, followed by 0.3 s of quiet, goes to the model; clicks and long talk (TV, conversation) never do. The quiet level follows the room, so a running fan doesn't block it.
+- **When it wakes:** the burst must score at least the **strictness** (Settings → Voice → Wake word, 0.80–0.95, default 0.85) against the wake word, *and* sound more like the wake word than any command by tiny-voice's margin (0.06). A command said on its own never wakes it.
+- **On a wake:** a strong buzz (if haptics are on), the LED bar glows amber until the command is handled (even with *LED feedback* off), and Listen opens with its mic and progress ring, already listening.
+- **When it doesn't listen:** during a Listen, while teaching or renaming (the stream pauses), and while Hands-free is off.
+- **Storage:** the wake word in `/voice_wake.bin`, the switch and strictness in `/voice_settings.json`. Builds without Hands-free never read them.
+- **Serial:** each check prints a `[WAKE]` line (score, strictness, closest command, decision, burst length, model time, running totals); `wake` prints the totals.
+
 ## Build and flash
 
 The build needs the tiny-voice repo checked out next to this one (`../../61_tiny-voice/tiny-voice`). Its engine is used as a library from there, never copied; `lib_extra_dirs` in `platformio.ini` points at it.
@@ -127,6 +138,19 @@ One speaker and 18 tries is a first check, not an accuracy figure. "Right Light"
 
 **Not tried yet with voice running:** a Smart Life import (its TLS buffers are in PSRAM, but it hasn't been run in this build), and words said by a second person.
 
+### First hands-free test (one speaker, 2026-12-06)
+
+| What | Result |
+|---|---|
+| Teaching "Hey Deck" | 8 takes, consistency 0.58–0.88 (quieter and less steady than the commands: peaks 0.069–0.119) |
+| 1 min 45 s with Hands-free on | 17 checks, **0 wakes, 0 accidental wakes** |
+| Scores of the tries that were probably "Hey Deck" (unlike any command) | 0.542–0.844 against 0.85 needed; at normal volume 0.837 and 0.844, a very loud try 0.642. Their closest command scored 0.06–0.41 |
+| Other bursts | "Fan" said alone matched Fan at 0.912 and the wake word at 0.171: no wake. Everything else scored −0.22–0.48 against the wake word |
+| Model cost | Front end 50.4–66.4 ms + encoder 233.5–278.0 ms per check; **4.9% of one core** over the run |
+| Wi-Fi and memory during the run | No disconnect, no allocation error, no crash |
+
+The wake word needs teaching again at a normal speaking volume and the same way each time; the slider's lowest setting (0.80) would still have missed most of these tries. Not measured yet: a full minute-by-minute false-wake rate with TV or conversation in the room.
+
 ## Limits
 
 - **Misheard words switch things.** tiny-voice's default rule was calibrated for about 5% false accepts on same-speaker test data (4.6% measured there, not yet on this microphone). Don't tie words to plugs powering things that must stay on.
@@ -135,3 +159,4 @@ One speaker and 18 tries is a first check, not an accuracy figure. "Right Light"
 - **Shelly and Tuya only.** IR remotes aren't offered yet.
 - **Similar words get confused** more as the list grows. tiny-voice measured closed-set accuracy of 93% at 10 words and 88% at 20 on its test data.
 - **Internal RAM is tight.** About 34 KB stays free with everything running. Adding more always-on features to the voice build needs measuring first.
+- **Short internal RAM dips.** With Hands-free off, internal data RAM briefly dropped to 76 B and mDNS failed to allocate three times in 15 minutes, probably bursts of Wi-Fi traffic (this Arduino core keeps Wi-Fi receive buffers in internal RAM). Not yet compared with Home Deck without voice.

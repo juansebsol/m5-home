@@ -8,7 +8,7 @@
 
 namespace hd {
 
-enum class Haptic : uint8_t { Tap, Success, Error };
+enum class Haptic : uint8_t { Tap, Success, Error, Wake };  // Wake: hands-free heard its wake word
 enum class LedSignal : uint8_t { Off, Success, Failure, Setup };
 
 class Board {
@@ -30,6 +30,10 @@ public:
     void setLedEnabled(bool en);
     void haptic(Haptic h);
     void led(LedSignal s);
+    // Lights the LED bar for `ms` whatever the LED-feedback setting: for signals the user asked
+    // for explicitly (hands-free waking). glowOff() ends it early.
+    void glow(uint8_t r, uint8_t g, uint8_t b, uint32_t ms);
+    void glowOff();
 
     // Power
     int batteryLevel() const { return battery_; }

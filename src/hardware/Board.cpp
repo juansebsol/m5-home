@@ -156,8 +156,8 @@ void Board::setLedEnabled(bool en) {
 
 void Board::haptic(Haptic h) {
     if (!hapticsOn_) return;
-    uint32_t ms = h == Haptic::Tap ? 35 : (h == Haptic::Success ? 60 : 160);
-    M5.Power.setVibration(h == Haptic::Tap ? 180 : 220);
+    uint32_t ms = h == Haptic::Tap ? 35 : h == Haptic::Success ? 60 : h == Haptic::Wake ? 220 : 160;
+    M5.Power.setVibration(h == Haptic::Tap ? 180 : h == Haptic::Wake ? 255 : 220);
     vibrateUntil_ = millis() + ms;
 }
 
@@ -173,6 +173,20 @@ void Board::led(LedSignal s) {
     M5.Led.setAllColor(r, g, b);
     M5.Led.display();
     ledUntil_ = s == LedSignal::Off || s == LedSignal::Setup ? 0 : millis() + 600;
+}
+
+void Board::glow(uint8_t r, uint8_t g, uint8_t b, uint32_t ms) {
+    if (!ledAvailable_) return;
+    M5.Led.setAllColor(r, g, b);
+    M5.Led.display();
+    ledUntil_ = millis() + ms;
+}
+
+void Board::glowOff() {
+    if (!ledAvailable_) return;
+    M5.Led.setAllColor(0, 0, 0);
+    M5.Led.display();
+    ledUntil_ = 0;
 }
 
 void Board::loop(uint32_t now) {

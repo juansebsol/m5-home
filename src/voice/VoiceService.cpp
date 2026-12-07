@@ -243,6 +243,10 @@ void VoiceService::onEvent(const AppEvent& e) {
 
 // One serial line per Listen, once its outcome is final.
 void VoiceService::finishListen() {
+    if (wakeGlow_) {  // the command after a wake is done
+        board().glowOff();
+        wakeGlow_ = false;
+    }
     const ListenOutcome& o = listen_;
     char command[64] = "none";
     if (o.recognized) snprintf(command, sizeof(command), "\"%s %s\"", o.device, actionVerb(o.action));
@@ -493,8 +497,9 @@ void VoiceService::decideWake(const VoiceEvent& e) {
     notify(Capture::Wake);
     if (!woke) return;
     board().activity(now);  // wakes the screen too
-    board().haptic(Haptic::Success);
-    board().led(LedSignal::Success);
+    board().haptic(Haptic::Wake);
+    board().glow(0xEA, 0xC9, 0x8D, 4000);  // amber like the mic, until the command is handled
+    wakeGlow_ = true;
     ui::showVoiceListen();
     listen();
 }

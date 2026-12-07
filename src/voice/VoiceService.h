@@ -152,6 +152,7 @@ private:
     WakeStats wake_;          // UI task
     int wakeBlock_ = 0;
     bool handsFreeOn_ = false;  // UI task: on, and a wake word is taught
+    bool wakeGlow_ = false;     // LED bar lit by a wake, until its Listen ends
 };
 
 VoiceService& service();
